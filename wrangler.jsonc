@@ -14,7 +14,18 @@
   ],
   // Bring cards closer to GitHub every 10 minutes (stage 1). Each run stays within a request budget
   // (SUBREQUEST_BUDGET, default 45) and goes on from the oldest repo. The page reads D1, not GitHub.
-  "triggers": { "crons": ["*/10 * * * *"] }
+  "triggers": { "crons": ["*/10 * * * *"] },
+  // A page per branch to try a change on before it goes live (`wrangler preview`). Previews take nothing from the
+  // settings above. They get made-up cards (PREVIEW, see src/lib/preview.ts), their own database and no secrets:
+  // preview addresses are open to anyone. Never set PREVIEW outside this block, and never add secrets to previews.
+  "preview_urls": true,
+  "previews": {
+    "vars": { "PREVIEW": "1", "URGENT_LABELS": "urgent" },
+    "d1_databases": [
+      // Same database as in wrangler.preview-migrations.jsonc. Running your own? `wrangler d1 create sente-preview`.
+      { "binding": "DB", "database_name": "sente-preview", "database_id": "83cd1a7b-2bf5-49bc-912e-67701c2c88a4" }
+    ]
+  }
   // Secrets (set with `wrangler secret put`, never committed):
   //   GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, GITHUB_WEBHOOK_SECRET,
   //   GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, SESSION_SECRET

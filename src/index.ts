@@ -9,7 +9,8 @@ import { GITHUB, isHost } from "./lib/hosts.ts";
 import { LABELS, labelChanges, markOf, type Mark } from "./lib/labels.ts";
 import { groupOf, groupRows, type PrRow } from "./lib/prlist.ts";
 import { isLang, pickLang, type Lang } from "./lib/i18n.ts";
-import { APP_JS, type CardRow, homeBody, landing, layout, signInAgain } from "./lib/page.ts";
+import { APP_JS, type CardRow, homeBody, landing, layout, previewNote, signInAgain } from "./lib/page.ts";
+import { SAMPLE_LOGIN, SAMPLE_UID, sampleAction, sampleFiles, seedSamples } from "./lib/preview.ts";
 
 export interface Env {
   DB: D1Database;
@@ -27,6 +28,8 @@ export interface Env {
   URGENT_LABELS?: string;
   /** Optional. GitHub logins allowed to use this sente (commas or spaces between them). Unset: anyone. */
   ALLOWED_LOGINS?: string;
+  /** Set to "1" only in the `previews` block: made-up cards, no sign-in, nothing sent to GitHub (lib/preview.ts). */
+  PREVIEW?: string;
 }
 
 const SOURCE_URL = "https://github.com/shibuhachi-works/sente";
@@ -95,7 +98,28 @@ async function home(env: Env, s: Session | null, lang: Lang): Promise<Response> 
   // page shows one sorting at a time, so they can be looked over and put back.
   const groups = groupRows(await prRows(env, s.uid));
   const cards = (await cardsOf(env, s.uid)).filter((c) => !c.is_pr);
-  return html(lang, homeBody(lang, { login: s.login, uid: s.uid, groups, cards, urgent: wordList(env.URGENT_LABELS) }));
+  const isPreview = env.PREVIEW === "1";
+  // uid 0: the made-up user has no picture on GitHub, so the page shows a letter instead.
+  const body = homeBody(lang, { login: s.login, uid: isPreview ? 0 : s.uid, groups, cards, urgent: wordList(env.URGENT_LABELS) });
+  return html(lang, (isPreview ? previewNote(lang) : "") + body);
+}
+
+/** Every request to a preview except the ones that need neither a session nor GitHub (language, script, health).
+ *  It runs before any session is read and never reaches the code that calls GitHub. */
+async function preview(req: Request, env: Env, path: string): Promise<Response> {
+  const at = `${req.method} ${path}`;
+  if (at === "GET /") {
+    await seedSamples(env.DB);
+    return home(env, { uid: SAMPLE_UID, login: SAMPLE_LOGIN, exp: 0 }, langOf(req));
+  }
+  if (at === "GET /auth/login") return new Response(null, { status: 302, headers: { location: "/" } });
+  if (at === "GET /auth/logout") return html(langOf(req), previewNote(langOf(req)) + landing(langOf(req)));
+  if (at === "POST /api/mark" || at === "POST /api/close" || at === "POST /api/merge") return sampleAction(req);
+  if (at === "POST /api/files") {
+    const r = await sampleAction(req);
+    return r.ok ? Response.json(trimDiff(sampleFiles(), 0), { headers: { "cache-control": "no-store" } }) : r;
+  }
+  return new Response("not found", { status: 404 });
 }
 
 // host:owner/repo#number
@@ -520,11 +544,6 @@ async function forgetCards(env: Env, uid: number): Promise<void> {
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
-    // A session of someone no longer on ALLOWED_LOGINS counts as signed out.
-    const read = await readSession(env.SESSION_SECRET, cookie(req, "sente"));
-    const s = read && isAllowed(env.ALLOWED_LOGINS, read.login) ? read : null;
-
-    if (req.method === "GET" && url.pathname === "/") return home(env, s, langOf(req));
     if (req.method === "GET" && url.pathname === "/lang") {
       // A saved language choice only; anything else keeps the current one.
       const to = url.searchParams.get("to");
@@ -534,6 +553,13 @@ export default {
     }
     if (req.method === "GET" && url.pathname === "/app.js") return new Response(APP_JS, { headers: { "content-type": "text/javascript" } });
     if (req.method === "GET" && url.pathname === "/health") return Response.json({ ok: true });
+    if (env.PREVIEW === "1") return preview(req, env, url.pathname);
+
+    // A session of someone no longer on ALLOWED_LOGINS counts as signed out.
+    const read = await readSession(env.SESSION_SECRET, cookie(req, "sente"));
+    const s = read && isAllowed(env.ALLOWED_LOGINS, read.login) ? read : null;
+
+    if (req.method === "GET" && url.pathname === "/") return home(env, s, langOf(req));
 
     if (req.method === "GET" && url.pathname === "/auth/login") {
       const state = crypto.randomUUID();
@@ -594,6 +620,7 @@ export default {
   },
 
   async scheduled(_ctrl: ScheduledController, env: Env): Promise<void> {
+    if (env.PREVIEW === "1") return; // made-up cards are not on GitHub
     // One budget for the whole run; users whose copy is oldest go first, so everyone moves forward over runs.
     const budget = budgetOf(env);
     const dbBudget = dbBudgetOf(env, 1); // the query below

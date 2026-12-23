@@ -30,12 +30,19 @@ Optional: `URGENT_LABELS`, the label names (commas or spaces between them) that 
 
 Optional: `ALLOWED_LOGINS`, a list of GitHub logins (commas or spaces between them) allowed to sign in. Leave it unset to let anyone in; set it to keep your instance to yourself or a few testers.
 
+### Previews
+
+`wrangler preview` puts a branch on its own address, to try a change before it goes live. A preview shows made-up cards without signing in: it has its own database (`sente-preview`), holds no keys, never talks to GitHub, and its buttons save nothing. Preview addresses are open to anyone, so keep it that way: never add secrets or real data to previews. Sign-in, the sync with GitHub and the cron cannot be tried there.
+
+With Workers Builds connected to the repo, set the build command to `npm test && npm run typecheck`, the deploy command to `npx wrangler deploy` and the preview command to `npx wrangler preview`, and every pull request gets its address in a comment. Migrations are not run by the build: for a pull request that adds one, run `npm run db:migrate:preview` first, and apply it to production before merging.
+
 ## Run your own (stage 1)
 
 1. `wrangler d1 create sente`, put the id in `wrangler.jsonc`, then `wrangler d1 migrations apply sente --remote`.
 2. Create a GitHub App from `app-manifest.json` (replace `example.invalid` with your Worker's address). Install it on your account and/or organizations and pick the repos to show.
 3. GitHub gives a PKCS#1 key; convert it once: `openssl pkcs8 -topk8 -nocrypt -in app.pem -out app-pkcs8.pem`.
-4. Set the secrets listed above with `wrangler secret put`, then `wrangler deploy`.
+4. To use previews, run `wrangler d1 create sente-preview`, put the id in `wrangler.jsonc` (`previews`) and `wrangler.preview-migrations.jsonc`, then `npm run db:migrate:preview`.
+5. Set the secrets listed above with `wrangler secret put`, then `wrangler deploy`.
 
 Cards are copied from GitHub in slices: each run stays under 45 outgoing requests (Workers Free allows 50), so a large install fills in over a few runs. D1 queries are counted the same way (40 per run; the Free limit is 50). On a paid plan you can raise these with the `SUBREQUEST_BUDGET` and `D1_BUDGET` variables.
 
