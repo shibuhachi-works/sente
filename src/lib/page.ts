@@ -9,7 +9,7 @@ import { safeUrl } from "./hosts.ts";
 
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-export type CardRow = { host: string; owner: string; repo: string; number: number; is_pr: number; title: string; url: string; labels: string; kind: string; can_write?: number; assignees?: string | null };
+export type CardRow = { host: string; owner: string; repo: string; number: number; is_pr: number; title: string; url: string; labels: string; kind: string; can_close?: number; assignees?: string | null };
 
 const CSS = `:root{color-scheme:light dark;--bg:light-dark(#eef3f8,#0b1520);--card:light-dark(#fff,#13263a);--ink:light-dark(#163049,#e4edf6);
 --mut:light-dark(#6b7f93,#94a8bc);--line:light-dark(#d6e1ec,#24405c);--navy:light-dark(#163e64,#2b5d8f);--org:light-dark(#e8743b,#f08a55);
@@ -134,8 +134,8 @@ export function signInAgain(lang: Lang): string {
 // All three are drawn; the one matching the card's own sorting is hidden by CSS, so a card can move between them.
 const sortButtons = (t: Dict) => `<button class="b-hold" data-m="hold">${esc(t.hold)}</button><button class="b-wait" data-m="wait">${esc(t.wait)}</button>` +
   `<button class="b-todo" data-m="todo">${esc(t.backToTodo)}</button>`;
-/** Done and Won't do on an issue the person may write to. Each asks first in the page's dialog. */
-const closeButtons = (c: CardRow, t: Dict) => !c.is_pr && c.can_write
+/** Done and Won't do on an issue where the person has write access or more (not triage). Each asks first in the page's dialog. */
+const closeButtons = (c: CardRow, t: Dict) => !c.is_pr && c.can_close
   ? `<button class="b-done" data-m="close" data-r="completed" data-t="${esc(`${c.repo} #${c.number}`)}">${esc(t.closeDone)}</button>` +
     `<button class="b-skip" data-m="close" data-r="not_planned" data-t="${esc(`${c.repo} #${c.number}`)}">${esc(t.closeSkip)}</button>`
   : "";
@@ -180,14 +180,14 @@ function prItem(r: PrRow, group: Group, t: Dict, u: Turn = { urgent: false, mine
   // commit it was shown for; the server refuses if the PR has moved on since.
   const merge = group === "ready" && r.can_merge && r.head_sha
     ? `<button class="b-merge" data-m="merge" data-sha="${esc(r.head_sha)}" data-t="${esc(`${r.repo} #${r.number}`)}">${esc(t.merge)}</button>` : "";
-  return `<li data-k="${esc(keyOf(r))}" data-f="${group}" data-m="${markFrom(r.labels)}" data-pr="1" data-repo="${esc(r.repo)}"${turnData(u)} data-s="${esc(findText(r.repo, r.number, r.title, r.labels))}">` +
+  return `<li data-k="${esc(keyOf(r))}" data-f="${group}" data-m="${markFrom(r.labels)}" data-pr="1" data-repo="${esc(`${r.owner}/${r.repo}`)}"${turnData(u)} data-s="${esc(findText(r.repo, r.number, r.title, r.labels))}">` +
     `<span class="rr">${turnTags(u, t)}${esc(r.repo)} #${r.number}</span>${link(r.host, r.url, r.title)}` +
     `<span class="rf">${facts(r, t).map(esc).join(" · ")}</span><span class="acts">${merge}<button class="b-diff" data-diff aria-expanded="false">${esc(t.showChanges)}</button>${sortButtons(t)}</span>` +
     `<div class="diff" hidden></div></li>`;
 }
 
 function cardItem(c: CardRow, t: Dict, u: Turn = { urgent: false, mine: false }): string {
-  return `<li data-k="${esc(keyOf(c))}" data-f="other" data-m="${markFrom(c.labels)}" data-pr="${c.is_pr ? 1 : 0}" data-repo="${esc(c.repo)}"${turnData(u)} data-s="${esc(findText(c.repo, c.number, c.title, c.labels))}"><span class="rr">${turnTags(u, t)}<span class="tag">${esc(t.kind[c.kind] ?? c.kind)}</span>${esc(c.repo)} #${c.number}</span>` +
+  return `<li data-k="${esc(keyOf(c))}" data-f="other" data-m="${markFrom(c.labels)}" data-pr="${c.is_pr ? 1 : 0}" data-repo="${esc(`${c.owner}/${c.repo}`)}"${turnData(u)} data-s="${esc(findText(c.repo, c.number, c.title, c.labels))}"><span class="rr">${turnTags(u, t)}<span class="tag">${esc(t.kind[c.kind] ?? c.kind)}</span>${esc(c.repo)} #${c.number}</span>` +
     `${link(c.host, c.url, c.title)}<span class="acts">${closeButtons(c, t)}${sortButtons(t)}</span></li>`;
 }
 
@@ -205,7 +205,7 @@ export function homeBody(lang: Lang, d: HomeData): string {
   const groups = (["ready", "fix", "waiting"] as Group[]).filter((g) => d.groups[g].length)
     .map((g) => `<section class="sec ${g}"><h2>${esc(titles[g])} <span class="n">${d.groups[g].length}</span></h2>` +
       `<ul>${turnFirst(d.groups[g], tu).map((r) => prItem(r, g, t, tu(r))).join("")}</ul></section>`).join("");
-  const repos = [...new Set([...d.groups.ready, ...d.groups.fix, ...d.groups.waiting, ...d.cards].map((x) => x.repo))].sort();
+  const repos = [...new Set([...d.groups.ready, ...d.groups.fix, ...d.groups.waiting, ...d.cards].map((x) => `${x.owner}/${x.repo}`))].sort();
   const chip = (f: string, label: string, n: number) => `<button type="button" class="chip" data-ff="${f}" aria-pressed="${f === ""}">${esc(label)} <span>${n}</span></button>`;
   const total = prCount + d.cards.length;
   const all = [...d.groups.ready, ...d.groups.fix, ...d.groups.waiting, ...d.cards];
@@ -285,4 +285,6 @@ if(!ok){say(why||S.failed,true);return}
 if(m==="merge"||m==="close"){li.remove();count();say(m==="merge"?S.merged:b.dataset.r==="completed"?S.closedDone:S.closedSkip);return}
 li.dataset.m=m;count();
 // A sorting can be taken back once, right after: the same request with the card's earlier sorting.
-say(S[m],false,async()=>{if(li.dataset.busy)return;lock(true);const[ok2,why2]=await send(prev);lock(false);if(ok2){li.dataset.m=prev;count()}else say(why2||S.failed,true)})})})();`;
+say(S[m],false,async()=>{if(li.dataset.busy)return;lock(true);const[ok2,why2]=await send(prev);lock(false);if(ok2){li.dataset.m=prev;count()}else say(why2||S.failed,true)})})
+// The page draws every sorting; show only the chosen one (to do) and its counts from the start.
+;count()})();`;

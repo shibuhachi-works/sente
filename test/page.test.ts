@@ -113,10 +113,10 @@ test("homeBody: held and waiting cards are drawn with their sorting, and the rea
 
 test("homeBody: issue cards get Done and Won't do only where the person may write", () => {
   const card = { host: "github", owner: "o", repo: "r", number: 5, is_pr: 0, title: "t", url: "https://github.com/o/r/issues/5", labels: "[]", kind: "issue" };
-  const yes = homeBody("ja", { login: "me", uid: 1, groups: groupRows([]), cards: [{ ...card, can_write: 1 }] });
+  const yes = homeBody("ja", { login: "me", uid: 1, groups: groupRows([]), cards: [{ ...card, can_close: 1 }] });
   assert.ok(yes.includes('data-m="close" data-r="completed"'));
   assert.ok(yes.includes('data-m="close" data-r="not_planned"'));
-  const no = homeBody("ja", { login: "me", uid: 1, groups: groupRows([]), cards: [{ ...card, can_write: 0 }] });
+  const no = homeBody("ja", { login: "me", uid: 1, groups: groupRows([]), cards: [{ ...card, can_close: 0 }] });
   assert.ok(!no.includes('data-m="close"'));
 });
 
@@ -138,4 +138,11 @@ test("homeBody: urgent cards first, then the person's own, with tags and chips",
 test("homeBody: no urgent chip when no urgent labels are set", () => {
   const out = homeBody("en", { login: "me", uid: 1, groups: groupRows([row({ labels: '["P0"]' })]), cards: [] });
   assert.ok(!out.includes('data-ff="urgent"'));
+});
+
+test("homeBody: the repository filter keeps owners apart", () => {
+  const out = homeBody("en", { login: "me", uid: 1, groups: groupRows([row({ owner: "alice", repo: "app" }), row({ owner: "bob", repo: "app", number: 2 })]), cards: [] });
+  assert.ok(out.includes('<option value="alice/app">alice/app</option>'));
+  assert.ok(out.includes('<option value="bob/app">bob/app</option>'));
+  assert.ok(out.includes('data-repo="alice/app"') && out.includes('data-repo="bob/app"'));
 });
