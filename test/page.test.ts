@@ -110,3 +110,10 @@ test("homeBody: held and waiting cards are drawn with their sorting, and the rea
   assert.ok(out.includes('<b id="readyn">1</b>'));
   assert.ok(out.includes('data-m="todo">未処理に戻す'));
 });
+
+test("homeBody: the repository filter keeps owners apart", () => {
+  const out = homeBody("en", { login: "me", uid: 1, groups: groupRows([row({ owner: "alice", repo: "app" }), row({ owner: "bob", repo: "app", number: 2 })]), cards: [] });
+  assert.ok(out.includes('<option value="alice/app">alice/app</option>'));
+  assert.ok(out.includes('<option value="bob/app">bob/app</option>'));
+  assert.ok(out.includes('data-repo="alice/app"') && out.includes('data-repo="bob/app"'));
+});

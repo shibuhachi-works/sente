@@ -1,7 +1,7 @@
 // sente (working name): one Worker for the page, the API, the GitHub webhook and, later, the MCP endpoint.
 
 import { readSession, signSession, verifyWebhook, type Session } from "./lib/crypto.ts";
-import { type Access, addLabels, branchGuarded, mergeRole, getPull, mergePull, pullFiles, prState, type PrState, Budget, BudgetExhausted, currentLabels, installationRepos, installationToken, closedPage, issuesPage, loginUser, PAGE, removeLabel, type Repo } from "./lib/github.ts";
+import { type Access, addLabels, branchGuarded, mergeRole, getPull, mergePull, pullFiles, canRead, prState, type PrState, Budget, BudgetExhausted, currentLabels, installationRepos, installationToken, closedPage, issuesPage, loginUser, PAGE, removeLabel, type Repo } from "./lib/github.ts";
 import { safeUrl, toCard } from "./lib/cards.ts";
 import { isAllowed } from "./lib/allow.ts";
 import { trimDiff } from "./lib/diff.ts";
@@ -138,8 +138,8 @@ async function mark(req: Request, env: Env, s: Session): Promise<Response> {
   return Response.json({ ok: true });
 }
 
-/** The changed files of one of this user's open PRs, read from GitHub when they open its preview. Read only, so
- *  fresh repo access is enough (the same as showing the card); nothing is saved. */
+/** The changed files of one of this user's open PRs, read from GitHub when they open its preview. Needs fresh
+ *  repo access and, at that moment, GitHub's word that they may still read the repo; nothing is saved. */
 async function files(req: Request, env: Env, s: Session): Promise<Response> {
   if (req.headers.get("x-sente") !== "1") return new Response("forbidden", { status: 403 });
   const { key } = (await req.json().catch(() => ({}))) as { key?: string };
@@ -158,6 +158,8 @@ async function files(req: Request, env: Env, s: Session): Promise<Response> {
   if (!row.fresh) return new Response("sign in again", { status: 401 });
   try {
     const token = await installationToken(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY, row.inst);
+    // The App can read the whole repo; show its live changes only if GitHub says this person still may read it.
+    if (!(await canRead(token, { owner, name: repo }, s.login))) return new Response("you cannot read this repo", { status: 403 });
     const got = await pullFiles(token, { owner, name: repo }, n);
     return Response.json(trimDiff(got.files, row.cf ?? 0, got.more), { headers: { "cache-control": "no-store" } });
   } catch {
