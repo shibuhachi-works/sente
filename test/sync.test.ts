@@ -328,3 +328,36 @@ test("the bot's summary past the first page of comments is found", async () => {
   }) as typeof fetch;
   assert.equal((await prState("t", { owner: "me", name: "big" }, 7, new B(45))).review, "ok");
 });
+
+test("a repo that fits in one page writes only the cards that changed", async () => {
+  const { db, env, numbers } = setup();
+  const gh = fakeGitHub(30);
+  await syncUser(env, 1, new Budget(45));
+  assert.equal(numbers().length, 30);
+  db.exec("CREATE TEMP TABLE seen (n INTEGER)");
+  for (const [name, ev] of [["u", "UPDATE"], ["i", "INSERT"], ["d", "DELETE"]]) {
+    db.exec(`CREATE TEMP TRIGGER ${name} AFTER ${ev} ON cards BEGIN INSERT INTO seen VALUES (1); END`);
+    db.exec(`CREATE TEMP TRIGGER s${name} AFTER ${ev} ON cards_stage BEGIN INSERT INTO seen VALUES (1); END`);
+  }
+  await syncUser(env, 1, new Budget(45));
+  // Nothing changed on GitHub, so no card is written again, and nothing goes through the staging table.
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM seen").get() as { n: number }).n, 0);
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM cards_stage").get() as { n: number }).n, 0);
+  gh.close(5);
+  await syncUser(env, 1, new Budget(45));
+  assert.equal(numbers().includes(5), false);
+  assert.equal(numbers().length, 29);
+});
+
+test("a repo bigger than one page changes only the cards that differ when the staged copy is swapped in", async () => {
+  const { db, env, numbers } = setup();
+  fakeGitHub(150);
+  await syncUser(env, 1, new Budget(45));
+  db.exec("UPDATE cards SET title = 'old' WHERE number = 7");
+  db.exec("CREATE TEMP TABLE seen (n INTEGER)");
+  db.exec("CREATE TEMP TRIGGER w AFTER UPDATE ON cards BEGIN INSERT INTO seen VALUES (new.number); END");
+  db.exec("CREATE TEMP TRIGGER i AFTER INSERT ON cards BEGIN INSERT INTO seen VALUES (new.number); END");
+  await syncUser(env, 1, new Budget(45));
+  assert.deepEqual((db.prepare("SELECT n FROM seen").all() as { n: number }[]).map((r) => r.n), [7]);
+  assert.equal(numbers().length, 150);
+});

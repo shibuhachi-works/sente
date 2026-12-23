@@ -271,10 +271,7 @@ async function merge(req: Request, env: Env, s: Session): Promise<Response> {
   // if the PR is still in the ready group. The fresh state is saved, so a reload shows why.
   const live = await prState(token, r, n, undefined, pr);
   if (live.head_sha !== sha || groupOf({ ...live } as unknown as PrRow) !== "ready") {
-    await env.DB.prepare(
-      "INSERT OR REPLACE INTO pr_status (user_id, host, owner, repo, number, head_sha, merge_state, checks, review, review_comments, additions, deletions, changed_files, reviewers, checked_at) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))",
-    ).bind(s.uid, host, owner, repo, n, live.head_sha, live.merge_state, live.checks, live.review, live.review_comments, live.additions, live.deletions, live.changed_files, JSON.stringify(live.reviewers)).run();
+    await env.DB.prepare(PR_STATUS_UPSERT).bind(s.uid, host, owner, repo, n, live.head_sha, live.merge_state, live.checks, live.review, live.review_comments, live.additions, live.deletions, live.changed_files, JSON.stringify(live.reviewers)).run();
     return new Response("checks or the review changed and this pull request is no longer ready; reload the page", { status: 409 });
   }
   // The checks above took several requests, and a PR's target branch can be changed in that time (the merge
@@ -405,17 +402,32 @@ export async function syncUser(rawEnv: Env, uid: number, budget: Budget, dbBudge
   }
 }
 
+const CARD_COLS = "user_id, host, owner, repo, number, is_pr, title, url, labels, kind, created_at, assignees";
+/** On a card that is already there, change it only when something differs: D1 counts every written row against a
+ *  daily limit on the free plan, and most cards are the same from one sync to the next. */
+const CARD_ON_CONFLICT =
+  "ON CONFLICT(user_id, host, owner, repo, number) DO UPDATE SET is_pr = excluded.is_pr, title = excluded.title, url = excluded.url, " +
+  "labels = excluded.labels, kind = excluded.kind, created_at = excluded.created_at, assignees = excluded.assignees " +
+  "WHERE cards.is_pr IS NOT excluded.is_pr OR cards.title IS NOT excluded.title OR cards.url IS NOT excluded.url " +
+  "OR cards.labels IS NOT excluded.labels OR cards.kind IS NOT excluded.kind OR cards.created_at IS NOT excluded.created_at " +
+  "OR cards.assignees IS NOT excluded.assignees";
+/** Save one PR's state in place. INSERT OR REPLACE deletes and inserts, which D1 counts as more written rows,
+ *  and this runs for every open PR every few minutes. */
+const PR_STATUS_UPSERT =
+  "INSERT INTO pr_status (user_id, host, owner, repo, number, head_sha, merge_state, checks, review, review_comments, additions, deletions, changed_files, reviewers, checked_at) " +
+  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now')) " +
+  "ON CONFLICT(user_id, host, owner, repo, number) DO UPDATE SET head_sha = excluded.head_sha, merge_state = excluded.merge_state, " +
+  "checks = excluded.checks, review = excluded.review, review_comments = excluded.review_comments, additions = excluded.additions, " +
+  "deletions = excluded.deletions, changed_files = excluded.changed_files, reviewers = excluded.reviewers, checked_at = excluded.checked_at";
+
 async function syncRepo(env: Env, uid: number, token: string, repo: Repo, scanStartedAt: string | null, nextPage: number, budget: Budget): Promise<void> {
   const where = [uid, GITHUB, repo.owner, repo.name] as const;
   let started = scanStartedAt;
   let page = 1;
   if (!started) {
     // A fresh scan. Note when it started, so closures after that can be taken out before the swap.
+    // It is saved only once the repo turns out to need more than one page (below).
     started = new Date().toISOString().replace(/\.\d+Z$/, "Z");
-    await env.DB.batch([
-      env.DB.prepare("DELETE FROM cards_stage WHERE user_id = ? AND host = ? AND owner = ? AND repo = ?").bind(...where),
-      env.DB.prepare("UPDATE repos SET scan_started_at = ?, next_page = 1 WHERE user_id = ? AND host = ? AND owner = ? AND name = ?").bind(started, ...where),
-    ]);
   } else {
     // Resuming. Items are read oldest first. Staged items that closed since the scan started moved the rest of
     // the list up by that many, so step back far enough to cover them; a reopened older item only moves it down,
@@ -426,6 +438,27 @@ async function syncRepo(env: Env, uid: number, token: string, repo: Repo, scanSt
   }
   for (;; page++) {
     const items = await issuesPage(token, repo, page, budget); // throws BudgetExhausted; staged rows and next_page stay
+    if (!scanStartedAt && page === 1 && items.length < PAGE) {
+      // The whole repo came in one page, read in one go, so there is nothing to stage: write the changes straight
+      // into the cards. Staging would write and delete every card again on every sync.
+      const cards = items.map((i) => toCard(repo, i));
+      await env.DB.batch([
+        ...cards.map((c) => env.DB.prepare(`INSERT INTO cards (${CARD_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ${CARD_ON_CONFLICT}`)
+          .bind(uid, c.host, c.owner, c.repo, c.number, c.is_pr ? 1 : 0, c.title, c.url, JSON.stringify(c.labels), c.kind, c.created_at, JSON.stringify(c.assignees))),
+        env.DB.prepare("DELETE FROM cards WHERE user_id = ?1 AND host = ?2 AND owner = ?3 AND repo = ?4 AND number NOT IN (SELECT value FROM json_each(?5))")
+          .bind(...where, JSON.stringify(cards.map((c) => c.number))),
+        env.DB.prepare("DELETE FROM pr_status WHERE user_id = ?1 AND host = ?2 AND owner = ?3 AND repo = ?4 AND number NOT IN (SELECT number FROM cards WHERE user_id = ?1 AND host = ?2 AND owner = ?3 AND repo = ?4)").bind(...where),
+        env.DB.prepare("UPDATE repos SET synced_at = datetime('now'), scan_started_at = NULL, next_page = NULL, closed_shift = 0 WHERE user_id = ? AND host = ? AND owner = ? AND name = ?").bind(...where),
+      ]);
+      return;
+    }
+    if (!scanStartedAt && page === 1) {
+      // A fresh scan of a repo with more than one page: start a clean staged copy and save where the scan is.
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM cards_stage WHERE user_id = ? AND host = ? AND owner = ? AND repo = ?").bind(...where),
+        env.DB.prepare("UPDATE repos SET scan_started_at = ?, next_page = 1 WHERE user_id = ? AND host = ? AND owner = ? AND name = ?").bind(started, ...where),
+      ]);
+    }
     const stmts = items.map((i) => {
       const c = toCard(repo, i);
       return env.DB.prepare("INSERT OR REPLACE INTO cards_stage (user_id, host, owner, repo, number, is_pr, title, url, labels, kind, created_at, assignees) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
@@ -441,9 +474,10 @@ async function syncRepo(env: Env, uid: number, token: string, repo: Repo, scanSt
     if (stmts.length) await env.DB.batch(stmts);
     await dropClosed(env, uid, token, repo, started, budget);
     await env.DB.batch([
-      env.DB.prepare("DELETE FROM cards WHERE user_id = ? AND host = ? AND owner = ? AND repo = ?").bind(...where),
-      env.DB.prepare("INSERT INTO cards (user_id, host, owner, repo, number, is_pr, title, url, labels, kind, created_at, assignees) " +
-        "SELECT user_id, host, owner, repo, number, is_pr, title, url, labels, kind, created_at, assignees FROM cards_stage WHERE user_id = ? AND host = ? AND owner = ? AND repo = ?").bind(...where),
+      // Only what changed is written: cards that are gone, then new or changed ones.
+      env.DB.prepare("DELETE FROM cards WHERE user_id = ?1 AND host = ?2 AND owner = ?3 AND repo = ?4 " +
+        "AND number NOT IN (SELECT number FROM cards_stage WHERE user_id = ?1 AND host = ?2 AND owner = ?3 AND repo = ?4)").bind(...where),
+      env.DB.prepare(`INSERT INTO cards (${CARD_COLS}) SELECT ${CARD_COLS} FROM cards_stage WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? ${CARD_ON_CONFLICT}`).bind(...where),
       env.DB.prepare("DELETE FROM cards_stage WHERE user_id = ? AND host = ? AND owner = ? AND repo = ?").bind(...where),
       // States of PRs that are no longer open go with their cards.
       env.DB.prepare("DELETE FROM pr_status WHERE user_id = ?1 AND host = ?2 AND owner = ?3 AND repo = ?4 AND number NOT IN (SELECT number FROM cards WHERE user_id = ?1 AND host = ?2 AND owner = ?3 AND repo = ?4)").bind(...where),
@@ -504,10 +538,7 @@ async function refreshPrStates(env: Env, uid: number, token: string, inst: numbe
         // out of the ready group, and it is tried again after PR_STATE_MINUTES like any other.
         st = { head_sha: "", merge_state: "unreadable", checks: "none", review: "none", review_comments: 0, additions: 0, deletions: 0, changed_files: 0, reviewers: [] };
       }
-      stmts.push(env.DB.prepare(
-        "INSERT OR REPLACE INTO pr_status (user_id, host, owner, repo, number, head_sha, merge_state, checks, review, review_comments, additions, deletions, changed_files, reviewers, checked_at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))",
-      ).bind(uid, GITHUB, c.owner, c.repo, c.number, st.head_sha, st.merge_state, st.checks, st.review, st.review_comments, st.additions, st.deletions, st.changed_files, JSON.stringify(st.reviewers)));
+      stmts.push(env.DB.prepare(PR_STATUS_UPSERT).bind(uid, GITHUB, c.owner, c.repo, c.number, st.head_sha, st.merge_state, st.checks, st.review, st.review_comments, st.additions, st.deletions, st.changed_files, JSON.stringify(st.reviewers)));
     }
   } finally {
     if (stmts.length) await env.DB.batch(stmts);
