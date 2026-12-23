@@ -354,6 +354,17 @@ export async function mergeRole(token: string, repo: Repo, login: string): Promi
   }
 }
 
+/** Whether GitHub says right now that this login may read the repo (any role, read upward). Used before showing
+ *  live content such as a PR's changes, since repo access copied at sign-in can be days old. */
+export async function canRead(token: string, repo: Repo, login: string): Promise<boolean> {
+  try {
+    const r = await gh<{ permission?: string }>(`/repos/${repo.owner}/${repo.name}/collaborators/${encodeURIComponent(login)}/permission`, token);
+    return ["admin", "maintain", "write", "triage", "read"].includes(r.permission || "");
+  } catch {
+    return false; // not a collaborator any more, a renamed account, or GitHub could not answer: show nothing
+  }
+}
+
 /** True when the branch has branch protection or any ruleset on it. Such rules can name who may merge or
  *  push (repo admins included), and the App may be on a bypass list where the person is not. sente can't read
  *  a person's standing under those rules, so it merges nothing on such a branch; GitHub's own page still can.

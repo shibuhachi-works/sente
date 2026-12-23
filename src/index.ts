@@ -1,7 +1,7 @@
 // sente (working name): one Worker for the page, the API, the GitHub webhook and, later, the MCP endpoint.
 
 import { readSession, signSession, verifyWebhook, type Session } from "./lib/crypto.ts";
-import { type Access, addLabels, branchGuarded, mergeRole, getPull, mergePull, closeIssue, pullFiles, prState, type PrState, Budget, BudgetExhausted, currentLabels, installationRepos, installationToken, closedPage, issuesPage, loginUser, PAGE, removeLabel, type Repo } from "./lib/github.ts";
+import { type Access, addLabels, branchGuarded, mergeRole, getPull, mergePull, closeIssue, pullFiles, canRead, prState, type PrState, Budget, BudgetExhausted, currentLabels, installationRepos, installationToken, closedPage, issuesPage, loginUser, PAGE, removeLabel, type Repo } from "./lib/github.ts";
 import { safeUrl, toCard } from "./lib/cards.ts";
 import { isAllowed } from "./lib/allow.ts";
 import { trimDiff } from "./lib/diff.ts";
@@ -65,7 +65,7 @@ const langOf = (req: Request): Lang => pickLang(cookie(req, "sente_lang"), req.h
 async function cardsOf(env: Env, uid: number): Promise<CardRow[]> {
   // Only cards from installations whose repo access was checked at a recent login.
   const r = await env.DB.prepare(
-    "SELECT c.host, c.owner, c.repo, c.number, c.is_pr, c.title, c.url, c.labels, c.kind, r.can_write FROM cards c " +
+    "SELECT c.host, c.owner, c.repo, c.number, c.is_pr, c.title, c.url, c.labels, c.kind, r.can_merge AS can_close FROM cards c " +
     "JOIN repos r ON r.user_id = c.user_id AND r.host = c.host AND r.owner = c.owner AND r.name = c.repo " +
     "JOIN installations i ON i.user_id = r.user_id AND i.installation_id = r.installation_id " +
     `WHERE c.user_id = ? AND ${FRESH} ORDER BY c.created_at`,
@@ -149,7 +149,9 @@ async function close(req: Request, env: Env, s: Session): Promise<Response> {
   const [, host, owner, repo, num] = m;
   const n = Number(num);
   const row = await env.DB.prepare(
-    `SELECT r.installation_id AS inst, r.can_write AS w, (${FRESH}) AS fresh FROM cards c ` +
+    // can_merge is write, maintain or admin: the same bar the live check below uses, so the buttons show only
+    // where the close will be allowed (triage can sort labels but is not let close here).
+    `SELECT r.installation_id AS inst, r.can_merge AS w, (${FRESH}) AS fresh FROM cards c ` +
     "JOIN repos r ON r.user_id = c.user_id AND r.host = c.host AND r.owner = c.owner AND r.name = c.repo " +
     "JOIN installations i ON i.user_id = r.user_id AND i.installation_id = r.installation_id " +
     "WHERE c.user_id = ? AND c.host = ? AND c.owner = ? AND c.repo = ? AND c.number = ? AND c.is_pr = 0",
@@ -174,8 +176,8 @@ async function close(req: Request, env: Env, s: Session): Promise<Response> {
   return Response.json({ ok: true });
 }
 
-/** The changed files of one of this user's open PRs, read from GitHub when they open its preview. Read only, so
- *  fresh repo access is enough (the same as showing the card); nothing is saved. */
+/** The changed files of one of this user's open PRs, read from GitHub when they open its preview. Needs fresh
+ *  repo access and, at that moment, GitHub's word that they may still read the repo; nothing is saved. */
 async function files(req: Request, env: Env, s: Session): Promise<Response> {
   if (req.headers.get("x-sente") !== "1") return new Response("forbidden", { status: 403 });
   const { key } = (await req.json().catch(() => ({}))) as { key?: string };
@@ -194,6 +196,8 @@ async function files(req: Request, env: Env, s: Session): Promise<Response> {
   if (!row.fresh) return new Response("sign in again", { status: 401 });
   try {
     const token = await installationToken(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY, row.inst);
+    // The App can read the whole repo; show its live changes only if GitHub says this person still may read it.
+    if (!(await canRead(token, { owner, name: repo }, s.login))) return new Response("you cannot read this repo", { status: 403 });
     const got = await pullFiles(token, { owner, name: repo }, n);
     return Response.json(trimDiff(got.files, row.cf ?? 0, got.more), { headers: { "cache-control": "no-store" } });
   } catch {
