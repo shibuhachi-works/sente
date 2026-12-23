@@ -10,7 +10,8 @@
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test test/*.test.ts",
-    "db:migrate:local": "wrangler d1 migrations apply sente --local"
+    "db:migrate:local": "wrangler d1 migrations apply sente --local",
+    "db:migrate:preview": "wrangler d1 migrations apply PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20251201.0",

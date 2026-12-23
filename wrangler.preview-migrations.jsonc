@@ -1,0 +1,11 @@
+{
+  // Only for `npm run db:migrate:preview`: points the migration command at the preview database, never at production.
+  "d1_databases": [
+    {
+      "binding": "PREVIEW_DB",
+      "database_name": "sente-preview",
+      "database_id": "83cd1a7b-2bf5-49bc-912e-67701c2c88a4",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

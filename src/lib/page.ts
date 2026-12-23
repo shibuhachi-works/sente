@@ -88,6 +88,7 @@ li[data-m=hold] .b-hold,li[data-m=wait] .b-wait,li[data-m=todo] .b-todo{display:
 .why{display:none}.one .why{display:flex;flex-wrap:wrap;gap:6px;grid-column:1/-1}.why span{background:var(--sky);color:var(--skyink);padding:2px 10px;border-radius:8px;font-size:13px;font-weight:700}
 .one li[data-k]{grid-template-columns:minmax(0,1fr);gap:8px;border-top:0}.one .rt{font-size:clamp(20px,3.4vw,25px);line-height:1.4}
 .one li[data-k] .acts{grid-column:1;grid-row:auto;max-width:none;justify-content:flex-start;margin-top:6px}.one .acts button{min-height:52px;flex:1 1 auto}
+.pvw{margin:0 0 14px;padding:10px 14px;border-radius:12px;background:var(--sky);color:var(--skyink);font-weight:700}
 .up{margin-top:14px}.up[hidden]{display:none}.later{width:100%;min-height:52px;border-radius:14px;border:2px solid var(--line);background:var(--card);font-weight:900}
 .up h2{margin:18px 0 6px;font-size:16px}.up li{display:block;padding:0}.up li button{width:100%;min-height:48px;border:0;background:transparent;text-align:start;padding:8px 2px;overflow-wrap:anywhere}.up li small{display:block;color:var(--mut)}
 @media (max-width:560px){.acct .who{display:none}li{grid-template-columns:1fr}.acts{grid-column:1;grid-row:auto;justify-content:flex-start;max-width:none}.head{padding:16px}.badge{width:72px;height:72px}.badge b{font-size:28px}}`;
@@ -120,6 +121,9 @@ function accountMenu(lang: Lang, login: string, uid: number): string {
     `<p class="ml">${esc(t.language)}</p><div class="langs">${langs}</div>` +
     `<a class="out" href="/auth/logout">${esc(t.signOut)}</a></div></details>`;
 }
+
+/** The line at the top of a preview, so nobody takes its made-up cards for their own. */
+export const previewNote = (lang: Lang): string => `<p class="pvw">${esc(DICT[lang].previewNote)}</p>`;
 
 /** The whole document around a body. */
 export function layout(lang: Lang, body: string, sourceUrl: string): string {
