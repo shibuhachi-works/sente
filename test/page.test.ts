@@ -1,3 +1,4 @@
+import { LABELS } from "../src/lib/labels.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DICT, pickLang } from "../src/lib/i18n.ts";
@@ -72,4 +73,76 @@ test("homeBody: links that leave sente open in a new tab", () => {
   const ext = out.match(/<a [^>]*href="https:[^"]*"[^>]*>/g) || [];
   assert.ok(ext.length >= 2);
   for (const a of ext) assert.ok(a.includes('target="_blank"') && a.includes('rel="noopener noreferrer"'), a);
+});
+
+test("homeBody: each PR has a changes button and a hidden box for the diff", () => {
+  const out = homeBody("en", { login: "me", uid: 1, groups: groupRows([row({})]), cards: [] });
+  assert.ok(out.includes('data-diff aria-expanded="false"'));
+  assert.ok(out.includes('<div class="diff" hidden></div>'));
+});
+
+test("homeBody: filter bar with kind chips, search, PR/issue and repo choices", () => {
+  const out = homeBody("ja", { login: "me", uid: 1, groups: groupRows([row({})]), cards: [] });
+  assert.ok(out.includes('role="search"'));
+  assert.ok(out.includes('data-ff="" aria-pressed="true"'));
+  assert.ok(out.includes('id="fq"') && out.includes('id="fpr"') && out.includes('id="frepo"'));
+  assert.ok(/<li data-k="[^"]+" data-f="(ready|fix|waiting)" data-m="todo" data-pr="1" data-repo="[^"]+" data-u="0" data-y="0" data-s="[^"]+">/.test(out));
+});
+
+test("homeBody: search text is escaped and lower-cased", () => {
+  const out = homeBody("en", { login: "me", uid: 1, groups: groupRows([row({ title: 'Fix "<b>" BUG' })]), cards: [] });
+  assert.ok(out.includes('data-s="'));
+  assert.ok(!out.includes('<b>" bug'));
+  assert.ok(out.includes("&lt;b&gt;"));
+});
+
+test("homeBody: no filter bar when there are no cards", () => {
+  const out = homeBody("en", { login: "me", uid: 1, groups: groupRows([]), cards: [] });
+  assert.ok(!out.includes('role="search"'));
+});
+
+test("homeBody: held and waiting cards are drawn with their sorting, and the ready badge counts only unsorted", () => {
+  const groups = groupRows([row({ number: 1 }), row({ number: 2, labels: JSON.stringify([LABELS.hold]) })]);
+  const out = homeBody("ja", { login: "me", uid: 1, groups, cards: [] });
+  assert.ok(out.includes('data-m="hold"'));
+  assert.ok(out.includes('data-seg="todo" aria-pressed="true"'));
+  assert.ok(out.includes('data-seg="hold" aria-pressed="false">保留 <span>1</span>'));
+  assert.ok(out.includes('<b id="readyn">1</b>'));
+  assert.ok(out.includes('data-m="todo">未処理に戻す'));
+});
+
+test("homeBody: issue cards get Done and Won't do only where the person may write", () => {
+  const card = { host: "github", owner: "o", repo: "r", number: 5, is_pr: 0, title: "t", url: "https://github.com/o/r/issues/5", labels: "[]", kind: "issue" };
+  const yes = homeBody("ja", { login: "me", uid: 1, groups: groupRows([]), cards: [{ ...card, can_close: 1 }] });
+  assert.ok(yes.includes('data-m="close" data-r="completed"'));
+  assert.ok(yes.includes('data-m="close" data-r="not_planned"'));
+  const no = homeBody("ja", { login: "me", uid: 1, groups: groupRows([]), cards: [{ ...card, can_close: 0 }] });
+  assert.ok(!no.includes('data-m="close"'));
+});
+
+test("homeBody: urgent cards first, then the person's own, with tags and chips", () => {
+  const groups = groupRows([
+    row({ number: 1 }),
+    row({ number: 2, assignees: '["me"]' }),
+    row({ number: 3, labels: '["P0"]' }),
+    row({ number: 4, reviewers: '["ME"]' }),
+  ]);
+  const out = homeBody("ja", { login: "Me", uid: 1, groups, cards: [], urgent: ["p0"] });
+  const order = [...out.matchAll(/data-k="github:o\/r#(\d+)"/g)].map((m) => m[1]);
+  assert.deepEqual(order, ["3", "2", "4", "1"]);
+  assert.ok(out.includes('data-ff="urgent"') && out.includes('data-ff="mine"'));
+  assert.ok(out.includes('<span class="tag tu">急ぎ</span>'));
+  assert.ok(out.includes('<span class="tag ty">あなたの番</span>'));
+});
+
+test("homeBody: no urgent chip when no urgent labels are set", () => {
+  const out = homeBody("en", { login: "me", uid: 1, groups: groupRows([row({ labels: '["P0"]' })]), cards: [] });
+  assert.ok(!out.includes('data-ff="urgent"'));
+});
+
+test("homeBody: the repository filter keeps owners apart", () => {
+  const out = homeBody("en", { login: "me", uid: 1, groups: groupRows([row({ owner: "alice", repo: "app" }), row({ owner: "bob", repo: "app", number: 2 })]), cards: [] });
+  assert.ok(out.includes('<option value="alice/app">alice/app</option>'));
+  assert.ok(out.includes('<option value="bob/app">bob/app</option>'));
+  assert.ok(out.includes('data-repo="alice/app"') && out.includes('data-repo="bob/app"'));
 });

@@ -72,10 +72,15 @@ export async function installationRepos(token: string, budget?: Budget): Promise
 
 export type GhIssue = {
   number: number; title: string; html_url: string; created_at: string; updated_at?: string;
-  labels: ({ name?: string } | string)[]; pull_request?: unknown;
+  labels: ({ name?: string } | string)[]; pull_request?: unknown; assignees?: { login?: string }[] | null;
 };
 
 export const PAGE = 100;
+
+/** Lower-cased logins from a GitHub list of users, ignoring anything without one. */
+export function logins(list: { login?: string }[] | null | undefined): string[] {
+  return Array.isArray(list) ? list.map((u) => String(u?.login || "").toLowerCase()).filter(Boolean) : [];
+}
 
 /** One page of a repo's open issues and PRs, oldest first so new items land on later pages. */
 export async function issuesPage(token: string, repo: Repo, page: number, budget?: Budget): Promise<GhIssue[]> {
@@ -119,6 +124,11 @@ export async function currentLabels(token: string, repo: Repo, number: number): 
 
 export async function addLabels(token: string, repo: Repo, number: number, labels: string[]): Promise<void> {
   if (labels.length) await gh(`/repos/${repo.owner}/${repo.name}/issues/${number}/labels`, token, { method: "POST", body: JSON.stringify({ labels }) });
+}
+
+/** Close an issue with GitHub's reason: completed (done) or not_planned (won't do). */
+export async function closeIssue(token: string, repo: Repo, number: number, reason: "completed" | "not_planned"): Promise<void> {
+  await gh(`/repos/${repo.owner}/${repo.name}/issues/${number}`, token, { method: "PATCH", body: JSON.stringify({ state: "closed", state_reason: reason }) });
 }
 
 export async function removeLabel(token: string, repo: Repo, number: number, label: string, okIfMissing = false): Promise<void> {
@@ -196,16 +206,36 @@ export const REVIEW_BOTS = ["chatgpt-codex-connector[bot]"];
 export type PrState = {
   head_sha: string; merge_state: string; checks: "pass" | "fail" | "pending" | "none";
   review: "ok" | "findings" | "pending" | "none" | "unknown"; review_comments: number; additions: number; deletions: number; changed_files: number;
+  reviewers: string[]; // logins asked to review, lower-cased
 };
 
 type GhPull = {
   state: string; merged?: boolean; head: { sha: string }; base?: { ref?: string }; mergeable_state?: string;
   review_comments?: number; additions?: number; deletions?: number; changed_files?: number;
+  requested_reviewers?: { login?: string }[] | null;
 };
 
 /** The PR as GitHub has it right now (one request). */
 export async function getPull(token: string, repo: Repo, number: number, budget?: Budget): Promise<GhPull> {
   return gh<GhPull>(`/repos/${repo.owner}/${repo.name}/pulls/${number}`, token, {}, "token", budget);
+}
+
+/** The first 100 changed files of a PR, with their patches where GitHub gives them (one request). `more` comes
+ *  from GitHub's own paging on this answer, so it holds even when the copied file count is old or missing. */
+export async function pullFiles(token: string, repo: Repo, number: number, budget?: Budget): Promise<{ files: import("./diff.ts").GhFile[]; more: boolean }> {
+  budget?.take();
+  const path = `/repos/${repo.owner}/${repo.name}/pulls/${number}/files?per_page=100`;
+  const r = await fetch(API + path, {
+    headers: { accept: "application/vnd.github+json", "user-agent": UA, authorization: `token ${token}`, "x-github-api-version": "2022-11-28" },
+  });
+  if (!r.ok) throw new Error(`GitHub ${r.status} on ${path.split("?")[0]}`);
+  const files = await r.json();
+  return { files: Array.isArray(files) ? files : [], more: hasNextPage(r.headers.get("link")) };
+}
+
+/** Whether a GitHub Link header names a next page. */
+export function hasNextPage(link: string | null): boolean {
+  return !!link && link.split(",").some((p) => /;\s*rel="next"/.test(p));
 }
 
 const FAILED = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"]);
@@ -299,6 +329,7 @@ export async function prState(token: string, repo: Repo, number: number, budget?
     head_sha: sha, merge_state: pr.mergeable_state || "unknown", checks: checksResult(runs.check_runs, combined, runs.total_count),
     review: rv.review, review_comments: rv.count,
     additions: pr.additions ?? 0, deletions: pr.deletions ?? 0, changed_files: pr.changed_files ?? 0,
+    reviewers: logins(pr.requested_reviewers),
   };
 }
 
@@ -328,6 +359,17 @@ export async function mergeRole(token: string, repo: Repo, login: string): Promi
     return r.permission === "admin" || r.permission === "write" ? r.permission : null;
   } catch {
     return null; // not a collaborator any more, a renamed account, or GitHub could not answer: no merge
+  }
+}
+
+/** Whether GitHub says right now that this login may read the repo (any role, read upward). Used before showing
+ *  live content such as a PR's changes, since repo access copied at sign-in can be days old. */
+export async function canRead(token: string, repo: Repo, login: string): Promise<boolean> {
+  try {
+    const r = await gh<{ permission?: string }>(`/repos/${repo.owner}/${repo.name}/collaborators/${encodeURIComponent(login)}/permission`, token);
+    return ["admin", "maintain", "write", "triage", "read"].includes(r.permission || "");
+  } catch {
+    return false; // not a collaborator any more, a renamed account, or GitHub could not answer: show nothing
   }
 }
 

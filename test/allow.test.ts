@@ -16,3 +16,9 @@ test("isAllowed: listed logins only, any case, commas or spaces", () => {
   assert.ok(!isAllowed(raw, "ali"));
   assert.ok(isAllowed(undefined, "anyone"));
 });
+
+import { wordList } from "../src/lib/allow.ts";
+test("wordList: splits on commas and spaces and lower-cases", () => {
+  assert.deepEqual(wordList(" P0, urgent\nHot "), ["p0", "urgent", "hot"]);
+  assert.deepEqual(wordList(undefined), []);
+});

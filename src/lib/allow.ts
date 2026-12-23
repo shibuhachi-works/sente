@@ -11,3 +11,8 @@ export function isAllowed(raw: string | undefined, login: string): boolean {
   const set = allowedLogins(raw);
   return !set || set.has(login.toLowerCase());
 }
+
+/** Lower-cased words from a setting, with commas, spaces or new lines between them. */
+export function wordList(raw: string | undefined): string[] {
+  return (raw || "").split(/[\s,]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+}

@@ -1,9 +1,10 @@
 // sente (working name): one Worker for the page, the API, the GitHub webhook and, later, the MCP endpoint.
 
 import { readSession, signSession, verifyWebhook, type Session } from "./lib/crypto.ts";
-import { type Access, addLabels, branchGuarded, mergeRole, getPull, mergePull, prState, type PrState, Budget, BudgetExhausted, currentLabels, installationRepos, installationToken, closedPage, issuesPage, loginUser, PAGE, removeLabel, type Repo } from "./lib/github.ts";
+import { type Access, addLabels, branchGuarded, mergeRole, getPull, mergePull, closeIssue, pullFiles, canRead, prState, type PrState, Budget, BudgetExhausted, currentLabels, installationRepos, installationToken, closedPage, issuesPage, loginUser, PAGE, removeLabel, type Repo } from "./lib/github.ts";
 import { safeUrl, toCard } from "./lib/cards.ts";
-import { isAllowed } from "./lib/allow.ts";
+import { isAllowed, wordList } from "./lib/allow.ts";
+import { trimDiff } from "./lib/diff.ts";
 import { GITHUB, isHost } from "./lib/hosts.ts";
 import { LABELS, labelChanges, markOf, type Mark } from "./lib/labels.ts";
 import { groupOf, groupRows, type PrRow } from "./lib/prlist.ts";
@@ -22,6 +23,8 @@ export interface Env {
   SUBREQUEST_BUDGET?: string;
   /** Optional. D1 queries one sync run may make (default 40, under the Workers Free limit of 50). */
   D1_BUDGET?: string;
+  /** Optional. Label names that mark a card as urgent (commas or spaces between them, any case). Unset: none. */
+  URGENT_LABELS?: string;
   /** Optional. GitHub logins allowed to use this sente (commas or spaces between them). Unset: anyone. */
   ALLOWED_LOGINS?: string;
 }
@@ -64,7 +67,7 @@ const langOf = (req: Request): Lang => pickLang(cookie(req, "sente_lang"), req.h
 async function cardsOf(env: Env, uid: number): Promise<CardRow[]> {
   // Only cards from installations whose repo access was checked at a recent login.
   const r = await env.DB.prepare(
-    "SELECT c.host, c.owner, c.repo, c.number, c.is_pr, c.title, c.url, c.labels, c.kind FROM cards c " +
+    "SELECT c.host, c.owner, c.repo, c.number, c.is_pr, c.title, c.url, c.labels, c.kind, c.assignees, r.can_merge AS can_close FROM cards c " +
     "JOIN repos r ON r.user_id = c.user_id AND r.host = c.host AND r.owner = c.owner AND r.name = c.repo " +
     "JOIN installations i ON i.user_id = r.user_id AND i.installation_id = r.installation_id " +
     `WHERE c.user_id = ? AND ${FRESH} ORDER BY c.created_at`,
@@ -75,8 +78,8 @@ async function cardsOf(env: Env, uid: number): Promise<CardRow[]> {
 async function prRows(env: Env, uid: number): Promise<PrRow[]> {
   // Open PRs from installations whose repo access was checked at a recent login, with their copied state.
   const r = await env.DB.prepare(
-    "SELECT c.host, c.owner, c.repo, c.number, c.title, c.url, c.labels, c.created_at, r.can_merge, " +
-    "p.head_sha, p.merge_state, p.checks, p.review, p.review_comments, p.additions, p.deletions, p.changed_files FROM cards c " +
+    "SELECT c.host, c.owner, c.repo, c.number, c.title, c.url, c.labels, c.created_at, c.assignees, r.can_merge, " +
+    "p.head_sha, p.merge_state, p.checks, p.review, p.review_comments, p.additions, p.deletions, p.changed_files, p.reviewers FROM cards c " +
     "JOIN repos r ON r.user_id = c.user_id AND r.host = c.host AND r.owner = c.owner AND r.name = c.repo " +
     "JOIN installations i ON i.user_id = r.user_id AND i.installation_id = r.installation_id " +
     "LEFT JOIN pr_status p ON p.user_id = c.user_id AND p.host = c.host AND p.owner = c.owner AND p.repo = c.repo AND p.number = c.number " +
@@ -88,11 +91,11 @@ async function prRows(env: Env, uid: number): Promise<PrRow[]> {
 async function home(env: Env, s: Session | null, lang: Lang): Promise<Response> {
   if (!s) return html(lang, landing(lang));
   if (await needsSignIn(env, s.uid)) return html(lang, signInAgain(lang));
-  const todo = (labels: string) => markOf(JSON.parse(labels)) === "todo";
-  // Pull requests first, grouped by what they need; then the other cards.
-  const groups = groupRows((await prRows(env, s.uid)).filter((r) => todo(r.labels)));
-  const cards = (await cardsOf(env, s.uid)).filter((c) => !c.is_pr && todo(c.labels));
-  return html(lang, homeBody(lang, { login: s.login, uid: s.uid, groups, cards }));
+  // Pull requests first, grouped by what they need; then the other cards. Held and waiting cards come too: the
+  // page shows one sorting at a time, so they can be looked over and put back.
+  const groups = groupRows(await prRows(env, s.uid));
+  const cards = (await cardsOf(env, s.uid)).filter((c) => !c.is_pr);
+  return html(lang, homeBody(lang, { login: s.login, uid: s.uid, groups, cards, urgent: wordList(env.URGENT_LABELS) }));
 }
 
 // host:owner/repo#number
@@ -137,6 +140,73 @@ async function mark(req: Request, env: Env, s: Session): Promise<Response> {
   return Response.json({ ok: true });
 }
 
+/** Close one of this user's open issues as done or won't do, only when they press its button on the page.
+ *  Refused unless the card is their issue, their repo access is fresh, and GitHub says right now that they may
+ *  write there (the App's token could close issues anywhere it is installed). */
+async function close(req: Request, env: Env, s: Session): Promise<Response> {
+  if (req.headers.get("x-sente") !== "1") return new Response("forbidden", { status: 403 });
+  const { key, reason } = (await req.json().catch(() => ({}))) as { key?: string; reason?: string };
+  const m = KEY_RE.exec(key || "");
+  if (!m || !isHost(m[1]) || m[1] !== GITHUB || (reason !== "completed" && reason !== "not_planned")) return new Response("bad request", { status: 400 });
+  const [, host, owner, repo, num] = m;
+  const n = Number(num);
+  const row = await env.DB.prepare(
+    // can_merge is write, maintain or admin: the same bar the live check below uses, so the buttons show only
+    // where the close will be allowed (triage can sort labels but is not let close here).
+    `SELECT r.installation_id AS inst, r.can_merge AS w, (${FRESH}) AS fresh FROM cards c ` +
+    "JOIN repos r ON r.user_id = c.user_id AND r.host = c.host AND r.owner = c.owner AND r.name = c.repo " +
+    "JOIN installations i ON i.user_id = r.user_id AND i.installation_id = r.installation_id " +
+    "WHERE c.user_id = ? AND c.host = ? AND c.owner = ? AND c.repo = ? AND c.number = ? AND c.is_pr = 0",
+  ).bind(s.uid, host, owner, repo, n).first<{ inst: number | null; w: number; fresh: number }>();
+  if (!row || !row.inst) return new Response("not found", { status: 404 });
+  if (!row.fresh) return new Response("sign in again", { status: 401 });
+  if (!row.w) return new Response("you cannot close issues in this repo", { status: 403 });
+  const token = await installationToken(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY, row.inst);
+  const r = { owner, name: repo };
+  if (!(await mergeRole(token, r, s.login))) return new Response("you cannot close issues in this repo", { status: 403 });
+  try {
+    await closeIssue(token, r, n, reason);
+  } catch {
+    return new Response("GitHub did not close it", { status: 502 });
+  }
+  const where = [s.uid, host, owner, repo, n] as const;
+  await env.DB.batch([
+    // Like a merge, the staged copy of a scan under way is left to that scan's own closed-item pass.
+    env.DB.prepare("DELETE FROM cards WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(...where),
+    env.DB.prepare("INSERT INTO history (user_id, host, owner, repo, number, action) VALUES (?, ?, ?, ?, ?, ?)").bind(...where, reason === "completed" ? "done" : "skip"),
+  ]);
+  return Response.json({ ok: true });
+}
+
+/** The changed files of one of this user's open PRs, read from GitHub when they open its preview. Needs fresh
+ *  repo access and, at that moment, GitHub's word that they may still read the repo; nothing is saved. */
+async function files(req: Request, env: Env, s: Session): Promise<Response> {
+  if (req.headers.get("x-sente") !== "1") return new Response("forbidden", { status: 403 });
+  const { key } = (await req.json().catch(() => ({}))) as { key?: string };
+  const m = KEY_RE.exec(key || "");
+  if (!m || !isHost(m[1]) || m[1] !== GITHUB) return new Response("bad request", { status: 400 });
+  const [, host, owner, repo, num] = m;
+  const n = Number(num);
+  const row = await env.DB.prepare(
+    `SELECT r.installation_id AS inst, (${FRESH}) AS fresh, p.changed_files AS cf FROM cards c ` +
+    "JOIN repos r ON r.user_id = c.user_id AND r.host = c.host AND r.owner = c.owner AND r.name = c.repo " +
+    "JOIN installations i ON i.user_id = r.user_id AND i.installation_id = r.installation_id " +
+    "LEFT JOIN pr_status p ON p.user_id = c.user_id AND p.host = c.host AND p.owner = c.owner AND p.repo = c.repo AND p.number = c.number " +
+    "WHERE c.user_id = ? AND c.host = ? AND c.owner = ? AND c.repo = ? AND c.number = ? AND c.is_pr = 1",
+  ).bind(s.uid, host, owner, repo, n).first<{ inst: number | null; fresh: number; cf: number | null }>();
+  if (!row || !row.inst) return new Response("not found", { status: 404 });
+  if (!row.fresh) return new Response("sign in again", { status: 401 });
+  try {
+    const token = await installationToken(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY, row.inst);
+    // The App can read the whole repo; show its live changes only if GitHub says this person still may read it.
+    if (!(await canRead(token, { owner, name: repo }, s.login))) return new Response("you cannot read this repo", { status: 403 });
+    const got = await pullFiles(token, { owner, name: repo }, n);
+    return Response.json(trimDiff(got.files, row.cf ?? 0, got.more), { headers: { "cache-control": "no-store" } });
+  } catch {
+    return new Response("GitHub did not give the changes", { status: 502 });
+  }
+}
+
 /** Merge one PR, only when a signed-in person presses its Merge button (never from the cron or anything else).
  *  Refused unless: the card is this user's open PR, their repo access is fresh, GitHub says right now that they
  *  can write there,
@@ -178,9 +248,9 @@ async function merge(req: Request, env: Env, s: Session): Promise<Response> {
   const live = await prState(token, r, n, undefined, pr);
   if (live.head_sha !== sha || groupOf({ ...live } as unknown as PrRow) !== "ready") {
     await env.DB.prepare(
-      "INSERT OR REPLACE INTO pr_status (user_id, host, owner, repo, number, head_sha, merge_state, checks, review, review_comments, additions, deletions, changed_files, checked_at) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))",
-    ).bind(s.uid, host, owner, repo, n, live.head_sha, live.merge_state, live.checks, live.review, live.review_comments, live.additions, live.deletions, live.changed_files).run();
+      "INSERT OR REPLACE INTO pr_status (user_id, host, owner, repo, number, head_sha, merge_state, checks, review, review_comments, additions, deletions, changed_files, reviewers, checked_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))",
+    ).bind(s.uid, host, owner, repo, n, live.head_sha, live.merge_state, live.checks, live.review, live.review_comments, live.additions, live.deletions, live.changed_files, JSON.stringify(live.reviewers)).run();
     return new Response("checks or the review changed and this pull request is no longer ready; reload the page", { status: 409 });
   }
   // The checks above took several requests, and a PR's target branch can be changed in that time (the merge
@@ -334,8 +404,8 @@ async function syncRepo(env: Env, uid: number, token: string, repo: Repo, scanSt
     const items = await issuesPage(token, repo, page, budget); // throws BudgetExhausted; staged rows and next_page stay
     const stmts = items.map((i) => {
       const c = toCard(repo, i);
-      return env.DB.prepare("INSERT OR REPLACE INTO cards_stage (user_id, host, owner, repo, number, is_pr, title, url, labels, kind, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .bind(uid, c.host, c.owner, c.repo, c.number, c.is_pr ? 1 : 0, c.title, c.url, JSON.stringify(c.labels), c.kind, c.created_at);
+      return env.DB.prepare("INSERT OR REPLACE INTO cards_stage (user_id, host, owner, repo, number, is_pr, title, url, labels, kind, created_at, assignees) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(uid, c.host, c.owner, c.repo, c.number, c.is_pr ? 1 : 0, c.title, c.url, JSON.stringify(c.labels), c.kind, c.created_at, JSON.stringify(c.assignees));
     });
     if (items.length === PAGE) {
       stmts.push(env.DB.prepare("UPDATE repos SET next_page = ?, closed_shift = 0 WHERE user_id = ? AND host = ? AND owner = ? AND name = ?").bind(page + 1, ...where));
@@ -348,8 +418,8 @@ async function syncRepo(env: Env, uid: number, token: string, repo: Repo, scanSt
     await dropClosed(env, uid, token, repo, started, budget);
     await env.DB.batch([
       env.DB.prepare("DELETE FROM cards WHERE user_id = ? AND host = ? AND owner = ? AND repo = ?").bind(...where),
-      env.DB.prepare("INSERT INTO cards (user_id, host, owner, repo, number, is_pr, title, url, labels, kind, created_at) " +
-        "SELECT user_id, host, owner, repo, number, is_pr, title, url, labels, kind, created_at FROM cards_stage WHERE user_id = ? AND host = ? AND owner = ? AND repo = ?").bind(...where),
+      env.DB.prepare("INSERT INTO cards (user_id, host, owner, repo, number, is_pr, title, url, labels, kind, created_at, assignees) " +
+        "SELECT user_id, host, owner, repo, number, is_pr, title, url, labels, kind, created_at, assignees FROM cards_stage WHERE user_id = ? AND host = ? AND owner = ? AND repo = ?").bind(...where),
       env.DB.prepare("DELETE FROM cards_stage WHERE user_id = ? AND host = ? AND owner = ? AND repo = ?").bind(...where),
       // States of PRs that are no longer open go with their cards.
       env.DB.prepare("DELETE FROM pr_status WHERE user_id = ?1 AND host = ?2 AND owner = ?3 AND repo = ?4 AND number NOT IN (SELECT number FROM cards WHERE user_id = ?1 AND host = ?2 AND owner = ?3 AND repo = ?4)").bind(...where),
@@ -408,12 +478,12 @@ async function refreshPrStates(env: Env, uid: number, token: string, inst: numbe
         // One PR that cannot be read (for example, an installation that has not yet approved a new permission)
         // must not stop the rest, or the card sync after it. Its row says it could not be read, which keeps it
         // out of the ready group, and it is tried again after PR_STATE_MINUTES like any other.
-        st = { head_sha: "", merge_state: "unreadable", checks: "none", review: "none", review_comments: 0, additions: 0, deletions: 0, changed_files: 0 };
+        st = { head_sha: "", merge_state: "unreadable", checks: "none", review: "none", review_comments: 0, additions: 0, deletions: 0, changed_files: 0, reviewers: [] };
       }
       stmts.push(env.DB.prepare(
-        "INSERT OR REPLACE INTO pr_status (user_id, host, owner, repo, number, head_sha, merge_state, checks, review, review_comments, additions, deletions, changed_files, checked_at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))",
-      ).bind(uid, GITHUB, c.owner, c.repo, c.number, st.head_sha, st.merge_state, st.checks, st.review, st.review_comments, st.additions, st.deletions, st.changed_files));
+        "INSERT OR REPLACE INTO pr_status (user_id, host, owner, repo, number, head_sha, merge_state, checks, review, review_comments, additions, deletions, changed_files, reviewers, checked_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))",
+      ).bind(uid, GITHUB, c.owner, c.repo, c.number, st.head_sha, st.merge_state, st.checks, st.review, st.review_comments, st.additions, st.deletions, st.changed_files, JSON.stringify(st.reviewers)));
     }
   } finally {
     if (stmts.length) await env.DB.batch(stmts);
@@ -497,6 +567,14 @@ export default {
     if (req.method === "POST" && url.pathname === "/api/mark") {
       if (!s) return new Response("sign in first", { status: 401 });
       return mark(req, env, s);
+    }
+    if (req.method === "POST" && url.pathname === "/api/close") {
+      if (!s) return new Response("sign in first", { status: 401 });
+      return close(req, env, s);
+    }
+    if (req.method === "POST" && url.pathname === "/api/files") {
+      if (!s) return new Response("sign in first", { status: 401 });
+      return files(req, env, s);
     }
     if (req.method === "POST" && url.pathname === "/api/merge") {
       if (!s) return new Response("sign in first", { status: 401 });
