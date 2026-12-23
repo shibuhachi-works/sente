@@ -4,7 +4,7 @@
 
 import { markOf, type Mark } from "./labels.ts";
 import { DICT, type Dict, LANG_NAME, LANGS, type Lang } from "./i18n.ts";
-import { facts, type Group, type PrRow } from "./prlist.ts";
+import { facts, type Group, type Mode, modeOf, type PrRow } from "./prlist.ts";
 import { safeUrl } from "./hosts.ts";
 
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -73,7 +73,10 @@ dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weigh
 .chip span{color:var(--mut);font-weight:400}.chip[aria-pressed=true]{background:var(--navy);border-color:var(--navy);color:#fff}.chip[aria-pressed=true] span{color:#fff;opacity:.85}
 .frow{display:flex;flex-wrap:wrap;gap:8px}.frow input,.frow select{min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 12px;font:inherit}.frow input{flex:1 1 220px}
 .nomatch{margin:0;color:var(--mut)}li[hidden],.sec[hidden]{display:none}
-.segs{margin-top:18px;display:flex;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:5px;width:max-content;max-width:100%}
+.mode{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:6px;margin-top:14px}
+.mode button{min-height:52px;border:0;border-radius:999px;background:transparent;font-weight:900;color:var(--mut);line-height:1.3;padding:4px 10px}
+.mode small{display:block;font-size:11px;font-weight:700}.mode button[aria-pressed=true]{background:var(--org);color:#fff}
+.segs{margin-top:14px;display:flex;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:5px;width:max-content;max-width:100%}
 .seg{min-height:40px;border:0;border-radius:999px;background:transparent;color:var(--mut);font-weight:700;padding:0 16px}.seg span{font-weight:400}
 .seg[aria-pressed=true]{background:var(--navy);color:#fff}
 li[data-m=hold] .b-hold,li[data-m=wait] .b-wait,li[data-m=todo] .b-todo{display:none}
@@ -144,6 +147,10 @@ const closeButtons = (c: CardRow, t: Dict) => !c.is_pr && c.can_close
 function markFrom(labels: string): Mark {
   try { const v = JSON.parse(labels); return Array.isArray(v) ? markOf(v.map(String)) : "todo"; } catch { return "todo"; }
 }
+/** The labels as a list, with their case kept; none when they can't be read. */
+function labelsOf(json: string): string[] {
+  try { const v = JSON.parse(json); return Array.isArray(v) ? v.map(String) : []; } catch { return []; }
+}
 const keyOf = (r: { host: string; owner: string; repo: string; number: number }) => `${r.host}:${r.owner}/${r.repo}#${r.number}`;
 const link = (host: string, url: string, title: string) => { const u = safeUrl(host, url); return u ? `<a class="rt" href="${esc(u)}" ${EXT}>${esc(title)}</a>` : `<span class="rt">${esc(title)}</span>`; };
 
@@ -180,14 +187,14 @@ function prItem(r: PrRow, group: Group, t: Dict, u: Turn = { urgent: false, mine
   // commit it was shown for; the server refuses if the PR has moved on since.
   const merge = group === "ready" && r.can_merge && r.head_sha
     ? `<button class="b-merge" data-m="merge" data-sha="${esc(r.head_sha)}" data-t="${esc(`${r.repo} #${r.number}`)}">${esc(t.merge)}</button>` : "";
-  return `<li data-k="${esc(keyOf(r))}" data-f="${group}" data-m="${markFrom(r.labels)}" data-pr="1" data-repo="${esc(`${r.owner}/${r.repo}`)}"${turnData(u)} data-s="${esc(findText(r.repo, r.number, r.title, r.labels))}">` +
+  return `<li data-k="${esc(keyOf(r))}" data-f="${group}" data-m="${markFrom(r.labels)}" data-w="${modeOf(true, labelsOf(r.labels), group)}" data-pr="1" data-repo="${esc(`${r.owner}/${r.repo}`)}"${turnData(u)} data-s="${esc(findText(r.repo, r.number, r.title, r.labels))}">` +
     `<span class="rr">${turnTags(u, t)}${esc(r.repo)} #${r.number}</span>${link(r.host, r.url, r.title)}` +
     `<span class="rf">${facts(r, t).map(esc).join(" · ")}</span><span class="acts">${merge}<button class="b-diff" data-diff aria-expanded="false">${esc(t.showChanges)}</button>${sortButtons(t)}</span>` +
     `<div class="diff" hidden></div></li>`;
 }
 
 function cardItem(c: CardRow, t: Dict, u: Turn = { urgent: false, mine: false }): string {
-  return `<li data-k="${esc(keyOf(c))}" data-f="other" data-m="${markFrom(c.labels)}" data-pr="${c.is_pr ? 1 : 0}" data-repo="${esc(`${c.owner}/${c.repo}`)}"${turnData(u)} data-s="${esc(findText(c.repo, c.number, c.title, c.labels))}"><span class="rr">${turnTags(u, t)}<span class="tag">${esc(t.kind[c.kind] ?? c.kind)}</span>${esc(c.repo)} #${c.number}</span>` +
+  return `<li data-k="${esc(keyOf(c))}" data-f="other" data-m="${markFrom(c.labels)}" data-w="${modeOf(!!c.is_pr, labelsOf(c.labels))}" data-pr="${c.is_pr ? 1 : 0}" data-repo="${esc(`${c.owner}/${c.repo}`)}"${turnData(u)} data-s="${esc(findText(c.repo, c.number, c.title, c.labels))}"><span class="rr">${turnTags(u, t)}<span class="tag">${esc(t.kind[c.kind] ?? c.kind)}</span>${esc(c.repo)} #${c.number}</span>` +
     `${link(c.host, c.url, c.title)}<span class="acts">${closeButtons(c, t)}${sortButtons(t)}</span></li>`;
 }
 
@@ -213,7 +220,14 @@ export function homeBody(lang: Lang, d: HomeData): string {
   const nOf = (m: Mark) => all.filter((x) => markFrom(x.labels) === m).length;
   const seg = (m: Mark, label: string) => `<button type="button" class="seg" data-seg="${m}" aria-pressed="${m === "todo"}">${esc(label)} <span>${nOf(m)}</span></button>`;
   const segs = total ? `<div class="segs" role="group" aria-label="${esc(t.sortedView)}">${seg("todo", t.todoView)}${seg("hold", t.hold)}${seg("wait", t.wait)}</div>` : "";
-  const filters = total ? segs + `<div class="filters" role="search">` +
+  // Two tabs above everything else: what only needs a decision, and what needs hands on it.
+  const works = [
+    ...(["ready", "fix", "waiting"] as Group[]).flatMap((g) => d.groups[g].map((r) => [r, modeOf(true, labelsOf(r.labels), g)] as const)),
+    ...d.cards.map((c) => [c, modeOf(!!c.is_pr, labelsOf(c.labels))] as const),
+  ].filter(([x]) => markFrom(x.labels) === "todo");
+  const tab = (w: Mode, label: string, note: string) => `<button type="button" data-mode="${w}" aria-pressed="${w === "judge"}">${esc(label)} <span>${works.filter(([, m]) => m === w).length}</span><small>${esc(note)}</small></button>`;
+  const modes = total ? `<div class="mode" role="group" aria-label="${esc(t.modeView)}">${tab("judge", t.modeJudge, t.modeJudgeNote)}${tab("work", t.modeWork, t.modeWorkNote)}</div>` : "";
+  const filters = total ? modes + segs + `<div class="filters" role="search">` +
     `<div class="chips" role="group" aria-label="${esc(t.filterKind)}">${chip("", t.filterAll, total)}` +
     (["ready", "fix", "waiting"] as Group[]).filter((g) => d.groups[g].length).map((g) => chip(g, titles[g], d.groups[g].length)).join("") +
     (d.cards.length ? chip("other", t.others, d.cards.length) : "") +
@@ -242,16 +256,26 @@ const dlg=document.getElementById("cf");
 const ask=(q,yes,note)=>new Promise(res=>{document.getElementById("cfq").textContent=q;document.getElementById("cfy").textContent=yes;document.getElementById("cfnote").textContent=note;
 const y=document.getElementById("cfy"),n=document.getElementById("cfn");const done=v=>{y.onclick=n.onclick=dlg.onclose=null;if(dlg.open)dlg.close();res(v)};
 y.onclick=()=>done(true);n.onclick=()=>done(false);dlg.onclose=()=>done(false);dlg.showModal();y.focus()});
-let ff="",sg="todo";const fq=document.getElementById("fq"),fpr=document.getElementById("fpr"),frepo=document.getElementById("frepo");
-const apply=()=>{const q=(fq&&fq.value||"").trim().toLowerCase(),pr=fpr?fpr.value:"",rp=frepo?frepo.value:"";let any=0;
-document.querySelectorAll("li[data-k]").forEach(li=>{const ok=li.dataset.m===sg&&(!ff||(ff==="urgent"?li.dataset.u==="1":ff==="mine"?li.dataset.y==="1":li.dataset.f===ff))&&(!pr||li.dataset.pr===pr)&&(!rp||li.dataset.repo===rp)&&(!q||(li.dataset.s||"").includes(q));li.hidden=!ok;if(ok)any++});
+let ff="",sg="todo",md="judge";try{if(localStorage.getItem("sente.mode")==="work")md="work"}catch(_){}
+const fq=document.getElementById("fq"),fpr=document.getElementById("fpr"),frepo=document.getElementById("frepo");
+const apply=()=>{const q=(fq&&fq.value||"").trim().toLowerCase(),pr=fpr?fpr.value:"",rp=frepo?frepo.value:"";let any=0;const per={judge:0,work:0};
+document.querySelectorAll("li[data-k]").forEach(li=>{const hit=li.dataset.m===sg&&(!pr||li.dataset.pr===pr)&&(!rp||li.dataset.repo===rp)&&(!q||(li.dataset.s||"").includes(q));if(hit)per[li.dataset.w]++;
+const ok=hit&&li.dataset.w===md&&(!ff||(ff==="urgent"?li.dataset.u==="1":ff==="mine"?li.dataset.y==="1":li.dataset.f===ff));li.hidden=!ok;if(ok)any++});
 document.querySelectorAll("section.sec").forEach(s=>{const all=s.querySelectorAll("li[data-k]").length,vis=s.querySelectorAll("li[data-k]:not([hidden])").length;const n=s.querySelector("h2 .n");if(n)n.textContent=vis;s.hidden=all>0&&vis===0});
+// Each tab counts what the search and the two lists find in it, so a card in the other tab is not missed.
+document.querySelectorAll("[data-mode]").forEach(b=>{b.querySelector("span").textContent=per[b.dataset.mode]});
 const nm=document.getElementById("nomatch");if(nm)nm.hidden=any>0||!document.querySelector("li[data-k]")};
-const count=()=>{const inSeg='li[data-m="'+sg+'"]';document.querySelectorAll(".chip[data-ff]").forEach(c=>{const f=c.dataset.ff,n=c.querySelector("span");if(n)n.textContent=document.querySelectorAll(!f?inSeg:f==="urgent"?inSeg+'[data-u="1"]':f==="mine"?inSeg+'[data-y="1"]':inSeg+'[data-f="'+f+'"]').length});
-document.querySelectorAll(".seg[data-seg]").forEach(b=>{const n=b.querySelector("span");if(n)n.textContent=document.querySelectorAll('li[data-m="'+b.dataset.seg+'"]').length});
+const count=()=>{const inMode='[data-w="'+md+'"]',inSeg='li[data-m="'+sg+'"]'+inMode;document.querySelectorAll(".chip[data-ff]").forEach(c=>{const f=c.dataset.ff,n=c.querySelector("span");if(n)n.textContent=document.querySelectorAll(!f?inSeg:f==="urgent"?inSeg+'[data-u="1"]':f==="mine"?inSeg+'[data-y="1"]':inSeg+'[data-f="'+f+'"]').length;
+// A kind with nothing in this tab is left out, unless it is the one chosen.
+c.hidden=!!f&&f!==ff&&n&&n.textContent==="0"});
+document.querySelectorAll(".seg[data-seg]").forEach(b=>{const n=b.querySelector("span");if(n)n.textContent=document.querySelectorAll('li[data-m="'+b.dataset.seg+'"]'+inMode).length});
 const r=document.getElementById("readyn");if(r)r.textContent=document.querySelectorAll('section.ready li[data-m="todo"]').length;apply()};
 document.addEventListener("click",e=>{const b=e.target.closest(".seg[data-seg]");if(!b)return;sg=b.dataset.seg;document.querySelectorAll(".seg[data-seg]").forEach(x=>x.setAttribute("aria-pressed",String(x===b)));count()});
-document.addEventListener("click",e=>{const c=e.target.closest(".chip[data-ff]");if(!c)return;ff=c.dataset.ff;document.querySelectorAll(".chip[data-ff]").forEach(x=>x.setAttribute("aria-pressed",String(x===c)));apply()});
+const pick=f=>{ff=f;document.querySelectorAll(".chip[data-ff]").forEach(x=>x.setAttribute("aria-pressed",String(x.dataset.ff===f)))};
+document.addEventListener("click",e=>{const c=e.target.closest(".chip[data-ff]");if(!c)return;pick(c.dataset.ff);count()});
+// The chosen tab is remembered in this browser. The kind goes back to all, since the other tab may not have it.
+const showMode=()=>document.querySelectorAll("[data-mode]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.mode===md)));
+document.addEventListener("click",e=>{const b=e.target.closest("[data-mode]");if(!b||b.dataset.mode===md)return;md=b.dataset.mode;try{localStorage.setItem("sente.mode",md)}catch(_){}showMode();pick("");count()});
 [fq,fpr,frepo].forEach(x=>{if(x)x.addEventListener("input",apply)});
 const acct=document.querySelector("details.acct");
 document.addEventListener("click",e=>{if(acct&&acct.open&&!acct.contains(e.target))acct.open=false});
@@ -287,4 +311,4 @@ li.dataset.m=m;count();
 // A sorting can be taken back once, right after: the same request with the card's earlier sorting.
 say(S[m],false,async()=>{if(li.dataset.busy)return;lock(true);const[ok2,why2]=await send(prev);lock(false);if(ok2){li.dataset.m=prev;count()}else say(why2||S.failed,true)})})
 // The page draws every sorting; show only the chosen one (to do) and its counts from the start.
-;count()})();`;
+;showMode();count()})();`;
