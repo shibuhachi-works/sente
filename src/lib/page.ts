@@ -9,7 +9,7 @@ import { safeUrl } from "./hosts.ts";
 
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-export type CardRow = { host: string; owner: string; repo: string; number: number; is_pr: number; title: string; url: string; labels: string; kind: string; can_write?: number };
+export type CardRow = { host: string; owner: string; repo: string; number: number; is_pr: number; title: string; url: string; labels: string; kind: string; can_write?: number; assignees?: string | null };
 
 const CSS = `:root{color-scheme:light dark;--bg:light-dark(#eef3f8,#0b1520);--card:light-dark(#fff,#13263a);--ink:light-dark(#163049,#e4edf6);
 --mut:light-dark(#6b7f93,#94a8bc);--line:light-dark(#d6e1ec,#24405c);--navy:light-dark(#163e64,#2b5d8f);--org:light-dark(#e8743b,#f08a55);
@@ -77,6 +77,7 @@ dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weigh
 .seg{min-height:40px;border:0;border-radius:999px;background:transparent;color:var(--mut);font-weight:700;padding:0 16px}.seg span{font-weight:400}
 .seg[aria-pressed=true]{background:var(--navy);color:#fff}
 li[data-m=hold] .b-hold,li[data-m=wait] .b-wait,li[data-m=todo] .b-todo{display:none}
+.tag.tu,.tag.ty{color:#fff;padding:1px 8px;border-radius:8px}.tag.tu{background:var(--org)}.tag.ty{background:var(--navy)}
 .b-done{border-color:var(--navy);color:var(--navy)}.b-skip{color:var(--mut)}
 .toast button{margin-inline-start:12px;border:0;background:transparent;color:inherit;font-weight:900;text-decoration:underline;min-height:32px}
 @media (max-width:560px){.acct .who{display:none}li{grid-template-columns:1fr}.acts{grid-column:1;grid-row:auto;justify-content:flex-start;max-width:none}.head{padding:16px}.badge{width:72px;height:72px}.badge b{font-size:28px}}`;
@@ -146,6 +147,27 @@ function markFrom(labels: string): Mark {
 const keyOf = (r: { host: string; owner: string; repo: string; number: number }) => `${r.host}:${r.owner}/${r.repo}#${r.number}`;
 const link = (host: string, url: string, title: string) => { const u = safeUrl(host, url); return u ? `<a class="rt" href="${esc(u)}" ${EXT}>${esc(title)}</a>` : `<span class="rt">${esc(title)}</span>`; };
 
+/** A JSON list of strings, or none when it can't be read. */
+function list(json: string | null | undefined): string[] {
+  try { const v = JSON.parse(json || "[]"); return Array.isArray(v) ? v.map((x) => String(x).toLowerCase()) : []; } catch { return []; }
+}
+type Turn = { urgent: boolean; mine: boolean };
+/** Urgent: carries one of the urgent labels. Mine: assigned to the signed-in person, or a PR they are asked to review. */
+function turnOf(x: { labels: string; assignees?: string | null; reviewers?: string | null }, login: string, urgent: string[]): Turn {
+  const me = login.toLowerCase();
+  return {
+    urgent: urgent.length > 0 && list(x.labels).some((l) => urgent.includes(l)),
+    mine: list(x.assignees).includes(me) || list(x.reviewers).includes(me),
+  };
+}
+/** Urgent cards first, then the person's own, keeping the order within each. */
+function turnFirst<T>(xs: T[], turn: (x: T) => Turn): T[] {
+  const rank = (x: T) => { const t = turn(x); return t.urgent ? 0 : t.mine ? 1 : 2; };
+  return xs.map((x, i) => [x, i] as const).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([x]) => x);
+}
+const turnTags = (u: Turn, t: Dict) => (u.urgent ? `<span class="tag tu">${esc(t.urgentTag)}</span>` : "") + (u.mine ? `<span class="tag ty">${esc(t.mineTag)}</span>` : "");
+const turnData = (u: Turn) => ` data-u="${u.urgent ? 1 : 0}" data-y="${u.mine ? 1 : 0}"`;
+
 /** Lower-case words a card can be found by: repo, number, title and labels. */
 function findText(repo: string, number: number, title: string, labels: string): string {
   let ls: string[] = [];
@@ -153,52 +175,56 @@ function findText(repo: string, number: number, title: string, labels: string): 
   return `${repo} #${number} ${title} ${ls.join(" ")}`.toLowerCase();
 }
 
-function prItem(r: PrRow, group: Group, t: Dict): string {
+function prItem(r: PrRow, group: Group, t: Dict, u: Turn = { urgent: false, mine: false }): string {
   // Merge only where GitHub lets this person write, and only for a PR in the ready group. The button carries the
   // commit it was shown for; the server refuses if the PR has moved on since.
   const merge = group === "ready" && r.can_merge && r.head_sha
     ? `<button class="b-merge" data-m="merge" data-sha="${esc(r.head_sha)}" data-t="${esc(`${r.repo} #${r.number}`)}">${esc(t.merge)}</button>` : "";
-  return `<li data-k="${esc(keyOf(r))}" data-f="${group}" data-m="${markFrom(r.labels)}" data-pr="1" data-repo="${esc(r.repo)}" data-s="${esc(findText(r.repo, r.number, r.title, r.labels))}">` +
-    `<span class="rr">${esc(r.repo)} #${r.number}</span>${link(r.host, r.url, r.title)}` +
+  return `<li data-k="${esc(keyOf(r))}" data-f="${group}" data-m="${markFrom(r.labels)}" data-pr="1" data-repo="${esc(r.repo)}"${turnData(u)} data-s="${esc(findText(r.repo, r.number, r.title, r.labels))}">` +
+    `<span class="rr">${turnTags(u, t)}${esc(r.repo)} #${r.number}</span>${link(r.host, r.url, r.title)}` +
     `<span class="rf">${facts(r, t).map(esc).join(" · ")}</span><span class="acts">${merge}<button class="b-diff" data-diff aria-expanded="false">${esc(t.showChanges)}</button>${sortButtons(t)}</span>` +
     `<div class="diff" hidden></div></li>`;
 }
 
-function cardItem(c: CardRow, t: Dict): string {
-  return `<li data-k="${esc(keyOf(c))}" data-f="other" data-m="${markFrom(c.labels)}" data-pr="${c.is_pr ? 1 : 0}" data-repo="${esc(c.repo)}" data-s="${esc(findText(c.repo, c.number, c.title, c.labels))}"><span class="rr"><span class="tag">${esc(t.kind[c.kind] ?? c.kind)}</span>${esc(c.repo)} #${c.number}</span>` +
+function cardItem(c: CardRow, t: Dict, u: Turn = { urgent: false, mine: false }): string {
+  return `<li data-k="${esc(keyOf(c))}" data-f="other" data-m="${markFrom(c.labels)}" data-pr="${c.is_pr ? 1 : 0}" data-repo="${esc(c.repo)}"${turnData(u)} data-s="${esc(findText(c.repo, c.number, c.title, c.labels))}"><span class="rr">${turnTags(u, t)}<span class="tag">${esc(t.kind[c.kind] ?? c.kind)}</span>${esc(c.repo)} #${c.number}</span>` +
     `${link(c.host, c.url, c.title)}<span class="acts">${closeButtons(c, t)}${sortButtons(t)}</span></li>`;
 }
 
-export type HomeData = { login: string; uid: number; groups: Record<Group, PrRow[]>; cards: CardRow[] };
+export type HomeData = { login: string; uid: number; urgent?: string[]; groups: Record<Group, PrRow[]>; cards: CardRow[] };
 
 /** The signed-in page: ready PRs first and largest, then the PRs that need something, then the other cards. */
 export function homeBody(lang: Lang, d: HomeData): string {
   const t = DICT[lang];
   const titles: Record<Group, string> = { ready: t.groupReady, fix: t.groupFix, waiting: t.groupWaiting };
+  const urg = d.urgent ?? [];
+  const tu = (x: { labels: string; assignees?: string | null; reviewers?: string | null }) => turnOf(x, d.login, urg);
   const prCount = d.groups.ready.length + d.groups.fix.length + d.groups.waiting.length;
   const head = `<header class="head"><div class="badge"><b id="readyn">${d.groups.ready.filter((r) => markFrom(r.labels) === "todo").length}</b><small>${esc(t.readyBadge)}</small></div>` +
     `<div class="hmain"><h1>${esc(t.today)}</h1><p>${esc(t.summary(prCount, d.cards.length))}</p></div>${accountMenu(lang, d.login, d.uid)}</header>`;
   const groups = (["ready", "fix", "waiting"] as Group[]).filter((g) => d.groups[g].length)
     .map((g) => `<section class="sec ${g}"><h2>${esc(titles[g])} <span class="n">${d.groups[g].length}</span></h2>` +
-      `<ul>${d.groups[g].map((r) => prItem(r, g, t)).join("")}</ul></section>`).join("");
+      `<ul>${turnFirst(d.groups[g], tu).map((r) => prItem(r, g, t, tu(r))).join("")}</ul></section>`).join("");
   const repos = [...new Set([...d.groups.ready, ...d.groups.fix, ...d.groups.waiting, ...d.cards].map((x) => x.repo))].sort();
   const chip = (f: string, label: string, n: number) => `<button type="button" class="chip" data-ff="${f}" aria-pressed="${f === ""}">${esc(label)} <span>${n}</span></button>`;
   const total = prCount + d.cards.length;
   const all = [...d.groups.ready, ...d.groups.fix, ...d.groups.waiting, ...d.cards];
+  const nUrgent = all.filter((x) => tu(x).urgent).length, nMine = all.filter((x) => tu(x).mine).length;
   const nOf = (m: Mark) => all.filter((x) => markFrom(x.labels) === m).length;
   const seg = (m: Mark, label: string) => `<button type="button" class="seg" data-seg="${m}" aria-pressed="${m === "todo"}">${esc(label)} <span>${nOf(m)}</span></button>`;
   const segs = total ? `<div class="segs" role="group" aria-label="${esc(t.sortedView)}">${seg("todo", t.todoView)}${seg("hold", t.hold)}${seg("wait", t.wait)}</div>` : "";
   const filters = total ? segs + `<div class="filters" role="search">` +
     `<div class="chips" role="group" aria-label="${esc(t.filterKind)}">${chip("", t.filterAll, total)}` +
     (["ready", "fix", "waiting"] as Group[]).filter((g) => d.groups[g].length).map((g) => chip(g, titles[g], d.groups[g].length)).join("") +
-    (d.cards.length ? chip("other", t.others, d.cards.length) : "") + `</div>` +
+    (d.cards.length ? chip("other", t.others, d.cards.length) : "") +
+    (nUrgent ? chip("urgent", t.urgentTag, nUrgent) : "") + (nMine ? chip("mine", t.mineTag, nMine) : "") + `</div>` +
     `<div class="frow"><input type="search" id="fq" placeholder="${esc(t.searchPlaceholder)}" aria-label="${esc(t.searchPlaceholder)}">` +
     `<select id="fpr" aria-label="${esc(t.filterPrIssue)}"><option value="">${esc(t.bothPrIssue)}</option><option value="1">${esc(t.onlyPr)}</option><option value="0">${esc(t.onlyIssue)}</option></select>` +
     `<select id="frepo" aria-label="${esc(t.filterRepo)}"><option value="">${esc(t.allRepos)}</option>${repos.map((r) => `<option value="${esc(r)}">${esc(r)}</option>`).join("")}</select></div>` +
     `<p class="nomatch" id="nomatch" hidden>${esc(t.noMatch)}</p></div>` : "";
   const prs = groups || `<section class="sec"><p class="empty">${esc(t.noPrs)}</p></section>`;
   const cards = `<section class="sec"><h2>${esc(t.others)} <span class="n">${d.cards.length}</span></h2>` +
-    (d.cards.length ? `<ul>${d.cards.map((c) => cardItem(c, t)).join("")}</ul>` : `<p class="empty">${esc(t.noCards)}</p>`) + `</section>`;
+    (d.cards.length ? `<ul>${turnFirst(d.cards, tu).map((c) => cardItem(c, t, tu(c))).join("")}</ul>` : `<p class="empty">${esc(t.noCards)}</p>`) + `</section>`;
   const dialog = `<dialog id="cf"><p id="cfq"></p><small id="cfnote">${esc(t.confirmMergeNote)}</small><div class="dacts">` +
     `<button id="cfn">${esc(t.cancel)}</button><button id="cfy" class="b-merge">${esc(t.merge)}</button></div></dialog>`;
   return head + filters + prs + cards + dialog + `<div class="toast" id="toast" role="status" aria-live="polite"></div>` +
@@ -218,10 +244,10 @@ const y=document.getElementById("cfy"),n=document.getElementById("cfn");const do
 y.onclick=()=>done(true);n.onclick=()=>done(false);dlg.onclose=()=>done(false);dlg.showModal();y.focus()});
 let ff="",sg="todo";const fq=document.getElementById("fq"),fpr=document.getElementById("fpr"),frepo=document.getElementById("frepo");
 const apply=()=>{const q=(fq&&fq.value||"").trim().toLowerCase(),pr=fpr?fpr.value:"",rp=frepo?frepo.value:"";let any=0;
-document.querySelectorAll("li[data-k]").forEach(li=>{const ok=li.dataset.m===sg&&(!ff||li.dataset.f===ff)&&(!pr||li.dataset.pr===pr)&&(!rp||li.dataset.repo===rp)&&(!q||(li.dataset.s||"").includes(q));li.hidden=!ok;if(ok)any++});
+document.querySelectorAll("li[data-k]").forEach(li=>{const ok=li.dataset.m===sg&&(!ff||(ff==="urgent"?li.dataset.u==="1":ff==="mine"?li.dataset.y==="1":li.dataset.f===ff))&&(!pr||li.dataset.pr===pr)&&(!rp||li.dataset.repo===rp)&&(!q||(li.dataset.s||"").includes(q));li.hidden=!ok;if(ok)any++});
 document.querySelectorAll("section.sec").forEach(s=>{const all=s.querySelectorAll("li[data-k]").length,vis=s.querySelectorAll("li[data-k]:not([hidden])").length;const n=s.querySelector("h2 .n");if(n)n.textContent=vis;s.hidden=all>0&&vis===0});
 const nm=document.getElementById("nomatch");if(nm)nm.hidden=any>0||!document.querySelector("li[data-k]")};
-const count=()=>{const inSeg='li[data-m="'+sg+'"]';document.querySelectorAll(".chip[data-ff]").forEach(c=>{const f=c.dataset.ff,n=c.querySelector("span");if(n)n.textContent=document.querySelectorAll(f?inSeg+'[data-f="'+f+'"]':inSeg).length});
+const count=()=>{const inSeg='li[data-m="'+sg+'"]';document.querySelectorAll(".chip[data-ff]").forEach(c=>{const f=c.dataset.ff,n=c.querySelector("span");if(n)n.textContent=document.querySelectorAll(!f?inSeg:f==="urgent"?inSeg+'[data-u="1"]':f==="mine"?inSeg+'[data-y="1"]':inSeg+'[data-f="'+f+'"]').length});
 document.querySelectorAll(".seg[data-seg]").forEach(b=>{const n=b.querySelector("span");if(n)n.textContent=document.querySelectorAll('li[data-m="'+b.dataset.seg+'"]').length});
 const r=document.getElementById("readyn");if(r)r.textContent=document.querySelectorAll('section.ready li[data-m="todo"]').length;apply()};
 document.addEventListener("click",e=>{const b=e.target.closest(".seg[data-seg]");if(!b)return;sg=b.dataset.seg;document.querySelectorAll(".seg[data-seg]").forEach(x=>x.setAttribute("aria-pressed",String(x===b)));count()});

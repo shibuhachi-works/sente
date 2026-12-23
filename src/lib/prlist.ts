@@ -8,6 +8,7 @@ export type PrRow = {
   // From pr_status; null until sync has read the PR's state once.
   head_sha: string | null; merge_state: string | null; checks: string | null; review: string | null;
   review_comments: number | null; additions: number | null; deletions: number | null; changed_files: number | null;
+  assignees?: string | null; reviewers?: string | null; // JSON lists of lower-cased logins
 };
 
 export type Group = "ready" | "fix" | "waiting";
