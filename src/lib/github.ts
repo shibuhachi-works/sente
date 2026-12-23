@@ -72,10 +72,15 @@ export async function installationRepos(token: string, budget?: Budget): Promise
 
 export type GhIssue = {
   number: number; title: string; html_url: string; created_at: string; updated_at?: string;
-  labels: ({ name?: string } | string)[]; pull_request?: unknown;
+  labels: ({ name?: string } | string)[]; pull_request?: unknown; assignees?: { login?: string }[] | null;
 };
 
 export const PAGE = 100;
+
+/** Lower-cased logins from a GitHub list of users, ignoring anything without one. */
+export function logins(list: { login?: string }[] | null | undefined): string[] {
+  return Array.isArray(list) ? list.map((u) => String(u?.login || "").toLowerCase()).filter(Boolean) : [];
+}
 
 /** One page of a repo's open issues and PRs, oldest first so new items land on later pages. */
 export async function issuesPage(token: string, repo: Repo, page: number, budget?: Budget): Promise<GhIssue[]> {
@@ -201,11 +206,13 @@ export const REVIEW_BOTS = ["chatgpt-codex-connector[bot]"];
 export type PrState = {
   head_sha: string; merge_state: string; checks: "pass" | "fail" | "pending" | "none";
   review: "ok" | "findings" | "pending" | "none" | "unknown"; review_comments: number; additions: number; deletions: number; changed_files: number;
+  reviewers: string[]; // logins asked to review, lower-cased
 };
 
 type GhPull = {
   state: string; merged?: boolean; head: { sha: string }; base?: { ref?: string }; mergeable_state?: string;
   review_comments?: number; additions?: number; deletions?: number; changed_files?: number;
+  requested_reviewers?: { login?: string }[] | null;
 };
 
 /** The PR as GitHub has it right now (one request). */
@@ -322,6 +329,7 @@ export async function prState(token: string, repo: Repo, number: number, budget?
     head_sha: sha, merge_state: pr.mergeable_state || "unknown", checks: checksResult(runs.check_runs, combined, runs.total_count),
     review: rv.review, review_comments: rv.count,
     additions: pr.additions ?? 0, deletions: pr.deletions ?? 0, changed_files: pr.changed_files ?? 0,
+    reviewers: logins(pr.requested_reviewers),
   };
 }
 

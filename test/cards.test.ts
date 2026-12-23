@@ -13,8 +13,8 @@ test("kindOf sorts by labels, PRs by merge-ready", () => {
 test("toCard keeps the title and labels, not the body", () => {
   const c = toCard({ owner: "o", name: "r" }, {
     number: 3, title: "t", html_url: "https://github.com/o/r/pull/3", created_at: "2026-12-21T00:00:00Z",
-    labels: [{ name: "merge-ready" }, "x"], pull_request: {}, body: "secret" } as never);
-  assert.deepEqual(c, { host: "github", owner: "o", repo: "r", number: 3, is_pr: true, title: "t", url: "https://github.com/o/r/pull/3", labels: ["merge-ready", "x"], kind: "merge", created_at: "2026-12-21T00:00:00Z" });
+    labels: [{ name: "merge-ready" }, "x"], pull_request: {}, body: "secret", assignees: [{ login: "Me" }, {}] } as never);
+  assert.deepEqual(c, { host: "github", owner: "o", repo: "r", number: 3, is_pr: true, title: "t", url: "https://github.com/o/r/pull/3", labels: ["merge-ready", "x"], kind: "merge", created_at: "2026-12-21T00:00:00Z", assignees: ["me"] });
   assert.equal("body" in c, false);
 });
 

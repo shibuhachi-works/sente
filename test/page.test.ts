@@ -86,7 +86,7 @@ test("homeBody: filter bar with kind chips, search, PR/issue and repo choices", 
   assert.ok(out.includes('role="search"'));
   assert.ok(out.includes('data-ff="" aria-pressed="true"'));
   assert.ok(out.includes('id="fq"') && out.includes('id="fpr"') && out.includes('id="frepo"'));
-  assert.ok(/<li data-k="[^"]+" data-f="(ready|fix|waiting)" data-m="todo" data-pr="1" data-repo="[^"]+" data-s="[^"]+">/.test(out));
+  assert.ok(/<li data-k="[^"]+" data-f="(ready|fix|waiting)" data-m="todo" data-pr="1" data-repo="[^"]+" data-u="0" data-y="0" data-s="[^"]+">/.test(out));
 });
 
 test("homeBody: search text is escaped and lower-cased", () => {
@@ -118,6 +118,26 @@ test("homeBody: issue cards get Done and Won't do only where the person may writ
   assert.ok(yes.includes('data-m="close" data-r="not_planned"'));
   const no = homeBody("ja", { login: "me", uid: 1, groups: groupRows([]), cards: [{ ...card, can_close: 0 }] });
   assert.ok(!no.includes('data-m="close"'));
+});
+
+test("homeBody: urgent cards first, then the person's own, with tags and chips", () => {
+  const groups = groupRows([
+    row({ number: 1 }),
+    row({ number: 2, assignees: '["me"]' }),
+    row({ number: 3, labels: '["P0"]' }),
+    row({ number: 4, reviewers: '["ME"]' }),
+  ]);
+  const out = homeBody("ja", { login: "Me", uid: 1, groups, cards: [], urgent: ["p0"] });
+  const order = [...out.matchAll(/data-k="github:o\/r#(\d+)"/g)].map((m) => m[1]);
+  assert.deepEqual(order, ["3", "2", "4", "1"]);
+  assert.ok(out.includes('data-ff="urgent"') && out.includes('data-ff="mine"'));
+  assert.ok(out.includes('<span class="tag tu">急ぎ</span>'));
+  assert.ok(out.includes('<span class="tag ty">あなたの番</span>'));
+});
+
+test("homeBody: no urgent chip when no urgent labels are set", () => {
+  const out = homeBody("en", { login: "me", uid: 1, groups: groupRows([row({ labels: '["P0"]' })]), cards: [] });
+  assert.ok(!out.includes('data-ff="urgent"'));
 });
 
 test("homeBody: the repository filter keeps owners apart", () => {
