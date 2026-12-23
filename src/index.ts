@@ -3,6 +3,7 @@
 import { readSession, signSession, verifyWebhook, type Session } from "./lib/crypto.ts";
 import { type Access, addLabels, branchGuarded, mergeRole, getPull, mergePull, prState, type PrState, Budget, BudgetExhausted, currentLabels, installationRepos, installationToken, closedPage, issuesPage, loginUser, PAGE, removeLabel, type Repo } from "./lib/github.ts";
 import { safeUrl, toCard } from "./lib/cards.ts";
+import { isAllowed } from "./lib/allow.ts";
 import { GITHUB, isHost } from "./lib/hosts.ts";
 import { LABELS, labelChanges, markOf, type Mark } from "./lib/labels.ts";
 import { facts, type Group, groupOf, groupRows, type PrRow } from "./lib/prlist.ts";
@@ -19,6 +20,8 @@ export interface Env {
   SUBREQUEST_BUDGET?: string;
   /** Optional. D1 queries one sync run may make (default 40, under the Workers Free limit of 50). */
   D1_BUDGET?: string;
+  /** Optional. GitHub logins allowed to use this sente (commas or spaces between them). Unset: anyone. */
+  ALLOWED_LOGINS?: string;
 }
 
 const SOURCE_URL = "https://github.com/shibuhachi-works/sente";
@@ -489,7 +492,9 @@ async function forgetCards(env: Env, uid: number): Promise<void> {
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
-    const s = await readSession(env.SESSION_SECRET, cookie(req, "sente"));
+    // A session of someone no longer on ALLOWED_LOGINS counts as signed out.
+    const read = await readSession(env.SESSION_SECRET, cookie(req, "sente"));
+    const s = read && isAllowed(env.ALLOWED_LOGINS, read.login) ? read : null;
 
     if (req.method === "GET" && url.pathname === "/") return home(env, s);
     if (req.method === "GET" && url.pathname === "/app.js") return new Response(APP_JS, { headers: { "content-type": "text/javascript" } });
@@ -504,6 +509,10 @@ export default {
       const state = url.searchParams.get("state");
       if (!state || state !== cookie(req, "sente_state")) return new Response("bad state", { status: 400 });
       const u = await loginUser(env.GITHUB_CLIENT_ID, env.GITHUB_CLIENT_SECRET, url.searchParams.get("code") || "", budgetOf(env));
+      // Refused before anything about this person is saved.
+      if (!isAllowed(env.ALLOWED_LOGINS, u.login)) {
+        return new Response("This sente only accepts certain GitHub accounts.", { status: 403, headers: { "content-type": "text/plain; charset=utf-8", "set-cookie": setCookie("sente_state", "", 0) } });
+      }
       await env.DB.prepare("INSERT INTO users (id, login) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET login = excluded.login").bind(u.id, u.login).run();
       if (u.installations.length) await saveAccess(env, u.id, u.installations);
       else await forgetCards(env, u.id);
@@ -534,7 +543,8 @@ export default {
       if (!(await verifyWebhook(env.GITHUB_WEBHOOK_SECRET, body, req.headers.get("x-hub-signature-256")))) {
         return new Response("bad signature", { status: 401 });
       }
-      // Next PR: update the copied labels in D1 for issues and pull_request events.
+      // Next PR: update the copied labels in D1 for issues and pull_request events. When that lands, drop events
+      // for installations that belong to no allowed, signed-in user, so ALLOWED_LOGINS also keeps others' data out.
       return new Response(null, { status: 204 });
     }
     return new Response("not found", { status: 404 });
@@ -546,12 +556,13 @@ export default {
     const dbBudget = dbBudgetOf(env, 1); // the query below
     const users = await env.DB.prepare(
       // Only users whose repo access was checked at a recent login (see ACCESS_DAYS).
-      "SELECT u.id FROM users u LEFT JOIN repos r ON r.user_id = u.id " +
+      "SELECT u.id, u.login FROM users u LEFT JOIN repos r ON r.user_id = u.id " +
       `WHERE EXISTS (SELECT 1 FROM installations i WHERE i.user_id = u.id AND ${FRESH}) ` +
       "GROUP BY u.id ORDER BY MAX(r.scan_started_at IS NOT NULL) DESC, u.sync_tried_at IS NOT NULL, u.sync_tried_at, u.id",
-    ).all<{ id: number }>();
+    ).all<{ id: number; login: string }>();
     for (const u of users.results) {
       if (budget.left <= 0 || dbBudget.left <= 0) break;
+      if (!isAllowed(env.ALLOWED_LOGINS, u.login)) continue; // removed from ALLOWED_LOGINS: stop copying their cards
       try { await syncUser(env, u.id, budget, dbBudget); } catch { /* one user's failure does not stop the others */ }
     }
   },
