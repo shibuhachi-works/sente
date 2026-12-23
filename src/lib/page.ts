@@ -67,6 +67,11 @@ dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weigh
 .diff pre{margin:0;padding:4px 0;white-space:pre;overflow-x:auto}.diff pre span{display:block;padding:0 10px;min-width:max-content}
 .diff .ad{background:light-dark(#e6ffec,#12361f)}.diff .dl{background:light-dark(#ffebe9,#3d1418)}.diff .hk{color:var(--mut);background:light-dark(#f1f6fb,#10202f)}
 .diff .nt{padding:6px 10px;color:var(--mut);font-family:inherit}
+.filters{margin-top:18px;display:flex;flex-direction:column;gap:8px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.chip{min-height:40px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 14px;font-weight:700}
+.chip span{color:var(--mut);font-weight:400}.chip[aria-pressed=true]{background:var(--navy);border-color:var(--navy);color:#fff}.chip[aria-pressed=true] span{color:#fff;opacity:.85}
+.frow{display:flex;flex-wrap:wrap;gap:8px}.frow input,.frow select{min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 12px;font:inherit}.frow input{flex:1 1 220px}
+.nomatch{margin:0;color:var(--mut)}li[hidden],.sec[hidden]{display:none}
 @media (max-width:560px){.acct .who{display:none}li{grid-template-columns:1fr}.acts{grid-column:1;grid-row:auto;justify-content:flex-start;max-width:none}.head{padding:16px}.badge{width:72px;height:72px}.badge b{font-size:28px}}`;
 
 /** Strings the script needs, as a JSON block (not executed, so the page keeps script-src 'self'). */
@@ -122,18 +127,26 @@ const sortButtons = (t: Dict) => `<button class="b-hold" data-m="hold">${esc(t.h
 const keyOf = (r: { host: string; owner: string; repo: string; number: number }) => `${r.host}:${r.owner}/${r.repo}#${r.number}`;
 const link = (host: string, url: string, title: string) => { const u = safeUrl(host, url); return u ? `<a class="rt" href="${esc(u)}" ${EXT}>${esc(title)}</a>` : `<span class="rt">${esc(title)}</span>`; };
 
+/** Lower-case words a card can be found by: repo, number, title and labels. */
+function findText(repo: string, number: number, title: string, labels: string): string {
+  let ls: string[] = [];
+  try { const v = JSON.parse(labels); if (Array.isArray(v)) ls = v.map(String); } catch { /* no labels */ }
+  return `${repo} #${number} ${title} ${ls.join(" ")}`.toLowerCase();
+}
+
 function prItem(r: PrRow, group: Group, t: Dict): string {
   // Merge only where GitHub lets this person write, and only for a PR in the ready group. The button carries the
   // commit it was shown for; the server refuses if the PR has moved on since.
   const merge = group === "ready" && r.can_merge && r.head_sha
     ? `<button class="b-merge" data-m="merge" data-sha="${esc(r.head_sha)}" data-t="${esc(`${r.repo} #${r.number}`)}">${esc(t.merge)}</button>` : "";
-  return `<li data-k="${esc(keyOf(r))}"><span class="rr">${esc(r.repo)} #${r.number}</span>${link(r.host, r.url, r.title)}` +
+  return `<li data-k="${esc(keyOf(r))}" data-f="${group}" data-pr="1" data-repo="${esc(`${r.owner}/${r.repo}`)}" data-s="${esc(findText(r.repo, r.number, r.title, r.labels))}">` +
+    `<span class="rr">${esc(r.repo)} #${r.number}</span>${link(r.host, r.url, r.title)}` +
     `<span class="rf">${facts(r, t).map(esc).join(" · ")}</span><span class="acts">${merge}<button class="b-diff" data-diff aria-expanded="false">${esc(t.showChanges)}</button>${sortButtons(t)}</span>` +
     `<div class="diff" hidden></div></li>`;
 }
 
 function cardItem(c: CardRow, t: Dict): string {
-  return `<li data-k="${esc(keyOf(c))}"><span class="rr"><span class="tag">${esc(t.kind[c.kind] ?? c.kind)}</span>${esc(c.repo)} #${c.number}</span>` +
+  return `<li data-k="${esc(keyOf(c))}" data-f="other" data-pr="${c.is_pr ? 1 : 0}" data-repo="${esc(`${c.owner}/${c.repo}`)}" data-s="${esc(findText(c.repo, c.number, c.title, c.labels))}"><span class="rr"><span class="tag">${esc(t.kind[c.kind] ?? c.kind)}</span>${esc(c.repo)} #${c.number}</span>` +
     `${link(c.host, c.url, c.title)}<span class="acts">${sortButtons(t)}</span></li>`;
 }
 
@@ -149,12 +162,23 @@ export function homeBody(lang: Lang, d: HomeData): string {
   const groups = (["ready", "fix", "waiting"] as Group[]).filter((g) => d.groups[g].length)
     .map((g) => `<section class="sec ${g}"><h2>${esc(titles[g])} <span class="n">${d.groups[g].length}</span></h2>` +
       `<ul>${d.groups[g].map((r) => prItem(r, g, t)).join("")}</ul></section>`).join("");
+  const repos = [...new Set([...d.groups.ready, ...d.groups.fix, ...d.groups.waiting, ...d.cards].map((x) => `${x.owner}/${x.repo}`))].sort();
+  const chip = (f: string, label: string, n: number) => `<button type="button" class="chip" data-ff="${f}" aria-pressed="${f === ""}">${esc(label)} <span>${n}</span></button>`;
+  const total = prCount + d.cards.length;
+  const filters = total ? `<div class="filters" role="search">` +
+    `<div class="chips" role="group" aria-label="${esc(t.filterKind)}">${chip("", t.filterAll, total)}` +
+    (["ready", "fix", "waiting"] as Group[]).filter((g) => d.groups[g].length).map((g) => chip(g, titles[g], d.groups[g].length)).join("") +
+    (d.cards.length ? chip("other", t.others, d.cards.length) : "") + `</div>` +
+    `<div class="frow"><input type="search" id="fq" placeholder="${esc(t.searchPlaceholder)}" aria-label="${esc(t.searchPlaceholder)}">` +
+    `<select id="fpr" aria-label="${esc(t.filterPrIssue)}"><option value="">${esc(t.bothPrIssue)}</option><option value="1">${esc(t.onlyPr)}</option><option value="0">${esc(t.onlyIssue)}</option></select>` +
+    `<select id="frepo" aria-label="${esc(t.filterRepo)}"><option value="">${esc(t.allRepos)}</option>${repos.map((r) => `<option value="${esc(r)}">${esc(r)}</option>`).join("")}</select></div>` +
+    `<p class="nomatch" id="nomatch" hidden>${esc(t.noMatch)}</p></div>` : "";
   const prs = groups || `<section class="sec"><p class="empty">${esc(t.noPrs)}</p></section>`;
   const cards = `<section class="sec"><h2>${esc(t.others)} <span class="n">${d.cards.length}</span></h2>` +
     (d.cards.length ? `<ul>${d.cards.map((c) => cardItem(c, t)).join("")}</ul>` : `<p class="empty">${esc(t.noCards)}</p>`) + `</section>`;
   const dialog = `<dialog id="cf"><p id="cfq"></p><small>${esc(t.confirmMergeNote)}</small><div class="dacts">` +
     `<button id="cfn">${esc(t.cancel)}</button><button id="cfy" class="b-merge">${esc(t.merge)}</button></div></dialog>`;
-  return head + prs + cards + dialog + `<div class="toast" id="toast" role="status" aria-live="polite"></div>` +
+  return head + filters + prs + cards + dialog + `<div class="toast" id="toast" role="status" aria-live="polite"></div>` +
     `<script type="application/json" id="strings">${scriptStrings(t)}</script><script src="/app.js"></script>`;
 }
 
@@ -167,8 +191,15 @@ const dlg=document.getElementById("cf");
 const ask=t=>new Promise(res=>{document.getElementById("cfq").textContent=S.ask.replace("\\u0000",t);
 const y=document.getElementById("cfy"),n=document.getElementById("cfn");const done=v=>{y.onclick=n.onclick=dlg.onclose=null;if(dlg.open)dlg.close();res(v)};
 y.onclick=()=>done(true);n.onclick=()=>done(false);dlg.onclose=()=>done(false);dlg.showModal();y.focus()});
-const count=()=>{document.querySelectorAll("section").forEach(s=>{const n=s.querySelector("h2 .n");if(n)n.textContent=s.querySelectorAll("li").length});
-const r=document.getElementById("readyn");if(r)r.textContent=document.querySelectorAll("section.ready li").length};
+let ff="";const fq=document.getElementById("fq"),fpr=document.getElementById("fpr"),frepo=document.getElementById("frepo");
+const apply=()=>{const q=(fq&&fq.value||"").trim().toLowerCase(),pr=fpr?fpr.value:"",rp=frepo?frepo.value:"";let any=0;
+document.querySelectorAll("li[data-k]").forEach(li=>{const ok=(!ff||li.dataset.f===ff)&&(!pr||li.dataset.pr===pr)&&(!rp||li.dataset.repo===rp)&&(!q||(li.dataset.s||"").includes(q));li.hidden=!ok;if(ok)any++});
+document.querySelectorAll("section.sec").forEach(s=>{const all=s.querySelectorAll("li[data-k]").length,vis=s.querySelectorAll("li[data-k]:not([hidden])").length;const n=s.querySelector("h2 .n");if(n)n.textContent=vis;s.hidden=all>0&&vis===0});
+const nm=document.getElementById("nomatch");if(nm)nm.hidden=any>0||!document.querySelector("li[data-k]")};
+const count=()=>{document.querySelectorAll(".chip[data-ff]").forEach(c=>{const f=c.dataset.ff,n=c.querySelector("span");if(n)n.textContent=document.querySelectorAll(f?'li[data-f="'+f+'"]':"li[data-k]").length});
+const r=document.getElementById("readyn");if(r)r.textContent=document.querySelectorAll("section.ready li").length;apply()};
+document.addEventListener("click",e=>{const c=e.target.closest(".chip[data-ff]");if(!c)return;ff=c.dataset.ff;document.querySelectorAll(".chip[data-ff]").forEach(x=>x.setAttribute("aria-pressed",String(x===c)));apply()});
+[fq,fpr,frepo].forEach(x=>{if(x)x.addEventListener("input",apply)});
 const acct=document.querySelector("details.acct");
 document.addEventListener("click",e=>{if(acct&&acct.open&&!acct.contains(e.target))acct.open=false});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&acct&&acct.open){acct.open=false;acct.querySelector("summary").focus()}});

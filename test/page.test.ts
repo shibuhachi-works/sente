@@ -79,3 +79,30 @@ test("homeBody: each PR has a changes button and a hidden box for the diff", () 
   assert.ok(out.includes('data-diff aria-expanded="false"'));
   assert.ok(out.includes('<div class="diff" hidden></div>'));
 });
+
+test("homeBody: filter bar with kind chips, search, PR/issue and repo choices", () => {
+  const out = homeBody("ja", { login: "me", uid: 1, groups: groupRows([row({})]), cards: [] });
+  assert.ok(out.includes('role="search"'));
+  assert.ok(out.includes('data-ff="" aria-pressed="true"'));
+  assert.ok(out.includes('id="fq"') && out.includes('id="fpr"') && out.includes('id="frepo"'));
+  assert.ok(/<li data-k="[^"]+" data-f="(ready|fix|waiting)" data-pr="1" data-repo="[^"]+" data-s="[^"]+">/.test(out));
+});
+
+test("homeBody: search text is escaped and lower-cased", () => {
+  const out = homeBody("en", { login: "me", uid: 1, groups: groupRows([row({ title: 'Fix "<b>" BUG' })]), cards: [] });
+  assert.ok(out.includes('data-s="'));
+  assert.ok(!out.includes('<b>" bug'));
+  assert.ok(out.includes("&lt;b&gt;"));
+});
+
+test("homeBody: no filter bar when there are no cards", () => {
+  const out = homeBody("en", { login: "me", uid: 1, groups: groupRows([]), cards: [] });
+  assert.ok(!out.includes('role="search"'));
+});
+
+test("homeBody: the repository filter keeps owners apart", () => {
+  const out = homeBody("en", { login: "me", uid: 1, groups: groupRows([row({ owner: "alice", repo: "app" }), row({ owner: "bob", repo: "app", number: 2 })]), cards: [] });
+  assert.ok(out.includes('<option value="alice/app">alice/app</option>'));
+  assert.ok(out.includes('<option value="bob/app">bob/app</option>'));
+  assert.ok(out.includes('data-repo="alice/app"') && out.includes('data-repo="bob/app"'));
+});
