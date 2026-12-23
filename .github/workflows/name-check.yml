@@ -1,0 +1,82 @@
+# Name check: fails when a word from a private list shows up in the code, a file path, a commit message,
+# a PR's title or description, or an issue or comment. The list lives only in the BLOCKED_TERMS secret
+# (one word per line) and never in this repository, and the log never prints a matched word: each one is
+# masked, and paths that contain one are withheld. A missing list fails the check instead of passing it.
+name: name-check
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+  push:
+    branches: [main]
+  issues:
+    types: [opened, edited]
+  issue_comment:
+    types: [created, edited]
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        with:
+          fetch-depth: 0
+      - name: Check for listed words
+        env:
+          BLOCKED_TERMS: ${{ secrets.BLOCKED_TERMS }}
+          EVENT: ${{ github.event_name }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.event.after }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+        run: |
+          set -euo pipefail
+          terms="$RUNNER_TEMP/terms"
+          printf '%s\n' "${BLOCKED_TERMS:-}" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' > "$terms" || true
+          if [ ! -s "$terms" ]; then
+            echo "::error::The BLOCKED_TERMS secret is missing or empty, so nothing could be checked."
+            exit 1
+          fi
+          while IFS= read -r t; do echo "::add-mask::$t"; done < "$terms"
+          found=0
+          hit() { echo "::error::$1"; found=1; }
+          text() { # label, text
+            local n
+            n=$(printf '%s' "$2" | grep -o -i -F -f "$terms" | wc -l || true)
+            [ "$n" -gt 0 ] && hit "$1: $n listed word(s) found."
+            return 0
+          }
+          tree() {
+            local paths n
+            n=$(git -c core.quotePath=false ls-files | grep -c -i -F -f "$terms" || true)
+            [ "$n" -gt 0 ] && hit "$n file path(s) contain a listed word."
+            git -c core.quotePath=false grep -I -l -i -F -f "$terms" HEAD -- . | sed 's/^HEAD://' > "$RUNNER_TEMP/files" || true
+            while IFS= read -r p; do
+              if printf '%s' "$p" | grep -q -i -F -f "$terms"; then hit "A file whose path contains a listed word also contains one."
+              else hit "$p contains a listed word."; fi
+            done < "$RUNNER_TEMP/files"
+          }
+          case "$EVENT" in
+            pull_request)
+              text "The PR title" "${PR_TITLE:-}"
+              text "The PR description" "${PR_BODY:-}"
+              text "Commit messages" "$(git log --format=%B "$PR_BASE..$PR_HEAD")"
+              tree ;;
+            push)
+              if [ "$PUSH_BEFORE" = "0000000000000000000000000000000000000000" ]; then range="$PUSH_AFTER"; else range="$PUSH_BEFORE..$PUSH_AFTER"; fi
+              text "Commit messages" "$(git log --format=%B "$range")"
+              tree ;;
+            issues)
+              text "The issue title" "${ISSUE_TITLE:-}"
+              text "The issue text" "${ISSUE_BODY:-}" ;;
+            issue_comment)
+              text "The comment" "${COMMENT_BODY:-}" ;;
+          esac
+          if [ "$found" -eq 0 ]; then echo "No listed words found."; else exit 1; fi
