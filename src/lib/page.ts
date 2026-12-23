@@ -139,14 +139,14 @@ function prItem(r: PrRow, group: Group, t: Dict): string {
   // commit it was shown for; the server refuses if the PR has moved on since.
   const merge = group === "ready" && r.can_merge && r.head_sha
     ? `<button class="b-merge" data-m="merge" data-sha="${esc(r.head_sha)}" data-t="${esc(`${r.repo} #${r.number}`)}">${esc(t.merge)}</button>` : "";
-  return `<li data-k="${esc(keyOf(r))}" data-f="${group}" data-pr="1" data-repo="${esc(r.repo)}" data-s="${esc(findText(r.repo, r.number, r.title, r.labels))}">` +
+  return `<li data-k="${esc(keyOf(r))}" data-f="${group}" data-pr="1" data-repo="${esc(`${r.owner}/${r.repo}`)}" data-s="${esc(findText(r.repo, r.number, r.title, r.labels))}">` +
     `<span class="rr">${esc(r.repo)} #${r.number}</span>${link(r.host, r.url, r.title)}` +
     `<span class="rf">${facts(r, t).map(esc).join(" · ")}</span><span class="acts">${merge}<button class="b-diff" data-diff aria-expanded="false">${esc(t.showChanges)}</button>${sortButtons(t)}</span>` +
     `<div class="diff" hidden></div></li>`;
 }
 
 function cardItem(c: CardRow, t: Dict): string {
-  return `<li data-k="${esc(keyOf(c))}" data-f="other" data-pr="${c.is_pr ? 1 : 0}" data-repo="${esc(c.repo)}" data-s="${esc(findText(c.repo, c.number, c.title, c.labels))}"><span class="rr"><span class="tag">${esc(t.kind[c.kind] ?? c.kind)}</span>${esc(c.repo)} #${c.number}</span>` +
+  return `<li data-k="${esc(keyOf(c))}" data-f="other" data-pr="${c.is_pr ? 1 : 0}" data-repo="${esc(`${c.owner}/${c.repo}`)}" data-s="${esc(findText(c.repo, c.number, c.title, c.labels))}"><span class="rr"><span class="tag">${esc(t.kind[c.kind] ?? c.kind)}</span>${esc(c.repo)} #${c.number}</span>` +
     `${link(c.host, c.url, c.title)}<span class="acts">${sortButtons(t)}</span></li>`;
 }
 
@@ -162,7 +162,7 @@ export function homeBody(lang: Lang, d: HomeData): string {
   const groups = (["ready", "fix", "waiting"] as Group[]).filter((g) => d.groups[g].length)
     .map((g) => `<section class="sec ${g}"><h2>${esc(titles[g])} <span class="n">${d.groups[g].length}</span></h2>` +
       `<ul>${d.groups[g].map((r) => prItem(r, g, t)).join("")}</ul></section>`).join("");
-  const repos = [...new Set([...d.groups.ready, ...d.groups.fix, ...d.groups.waiting, ...d.cards].map((x) => x.repo))].sort();
+  const repos = [...new Set([...d.groups.ready, ...d.groups.fix, ...d.groups.waiting, ...d.cards].map((x) => `${x.owner}/${x.repo}`))].sort();
   const chip = (f: string, label: string, n: number) => `<button type="button" class="chip" data-ff="${f}" aria-pressed="${f === ""}">${esc(label)} <span>${n}</span></button>`;
   const total = prCount + d.cards.length;
   const filters = total ? `<div class="filters" role="search">` +

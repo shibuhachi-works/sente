@@ -99,3 +99,10 @@ test("homeBody: no filter bar when there are no cards", () => {
   const out = homeBody("en", { login: "me", uid: 1, groups: groupRows([]), cards: [] });
   assert.ok(!out.includes('role="search"'));
 });
+
+test("homeBody: the repository filter keeps owners apart", () => {
+  const out = homeBody("en", { login: "me", uid: 1, groups: groupRows([row({ owner: "alice", repo: "app" }), row({ owner: "bob", repo: "app", number: 2 })]), cards: [] });
+  assert.ok(out.includes('<option value="alice/app">alice/app</option>'));
+  assert.ok(out.includes('<option value="bob/app">bob/app</option>'));
+  assert.ok(out.includes('data-repo="alice/app"') && out.includes('data-repo="bob/app"'));
+});
