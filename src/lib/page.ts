@@ -46,7 +46,7 @@ li:first-child{border-top:0}
 dialog{border:0;border-radius:22px;padding:22px;background:var(--card);color:var(--ink);max-width:min(420px,calc(100% - 32px));box-shadow:0 12px 40px rgba(0,0,0,.3)}
 dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weight:700}dialog small{color:var(--mut)}
 .dacts{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}.dacts button{min-height:48px;border-radius:14px;padding:0 18px;font-weight:900;border:2px solid var(--line);background:var(--card)}
-.dacts .b-merge{border-color:var(--org)}
+.dacts .b-merge{border-color:var(--org);background:var(--org);color:#fff}
 .land{text-align:center;padding:40px 20px}.land h1{font-size:40px;margin:0;font-weight:900;color:var(--navy)}
 .cta{display:inline-flex;align-items:center;min-height:52px;margin-top:18px;padding:0 24px;border-radius:14px;background:var(--org);color:#fff;font-weight:900;text-decoration:none;font-size:17px}
 @media (max-width:560px){li{grid-template-columns:1fr}.acts{grid-column:1;grid-row:auto;justify-content:flex-start;max-width:none}.head{padding:16px}.badge{width:72px;height:72px}.badge b{font-size:28px}}`;
