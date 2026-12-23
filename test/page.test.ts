@@ -73,3 +73,9 @@ test("homeBody: links that leave sente open in a new tab", () => {
   assert.ok(ext.length >= 2);
   for (const a of ext) assert.ok(a.includes('target="_blank"') && a.includes('rel="noopener noreferrer"'), a);
 });
+
+test("homeBody: each PR has a changes button and a hidden box for the diff", () => {
+  const out = homeBody("en", { login: "me", uid: 1, groups: groupRows([row({})]), cards: [] });
+  assert.ok(out.includes('data-diff aria-expanded="false"'));
+  assert.ok(out.includes('<div class="diff" hidden></div>'));
+});

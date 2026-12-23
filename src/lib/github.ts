@@ -208,6 +208,11 @@ export async function getPull(token: string, repo: Repo, number: number, budget?
   return gh<GhPull>(`/repos/${repo.owner}/${repo.name}/pulls/${number}`, token, {}, "token", budget);
 }
 
+/** The first 100 changed files of a PR, with their patches where GitHub gives them (one request). */
+export async function pullFiles(token: string, repo: Repo, number: number, budget?: Budget): Promise<import("./diff.ts").GhFile[]> {
+  return gh(`/repos/${repo.owner}/${repo.name}/pulls/${number}/files?per_page=100`, token, {}, "token", budget);
+}
+
 const FAILED = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"]);
 
 /** Check runs and commit statuses on one commit, as one result. `runsTotal` is how many check runs GitHub has

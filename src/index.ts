@@ -1,9 +1,10 @@
 // sente (working name): one Worker for the page, the API, the GitHub webhook and, later, the MCP endpoint.
 
 import { readSession, signSession, verifyWebhook, type Session } from "./lib/crypto.ts";
-import { type Access, addLabels, branchGuarded, mergeRole, getPull, mergePull, prState, type PrState, Budget, BudgetExhausted, currentLabels, installationRepos, installationToken, closedPage, issuesPage, loginUser, PAGE, removeLabel, type Repo } from "./lib/github.ts";
+import { type Access, addLabels, branchGuarded, mergeRole, getPull, mergePull, pullFiles, prState, type PrState, Budget, BudgetExhausted, currentLabels, installationRepos, installationToken, closedPage, issuesPage, loginUser, PAGE, removeLabel, type Repo } from "./lib/github.ts";
 import { safeUrl, toCard } from "./lib/cards.ts";
 import { isAllowed } from "./lib/allow.ts";
+import { trimDiff } from "./lib/diff.ts";
 import { GITHUB, isHost } from "./lib/hosts.ts";
 import { LABELS, labelChanges, markOf, type Mark } from "./lib/labels.ts";
 import { groupOf, groupRows, type PrRow } from "./lib/prlist.ts";
@@ -135,6 +136,33 @@ async function mark(req: Request, env: Env, s: Session): Promise<Response> {
     env.DB.prepare("INSERT INTO history (user_id, host, owner, repo, number, action) VALUES (?, ?, ?, ?, ?, ?)").bind(s.uid, host, owner, repo, Number(num), mark as string),
   ]);
   return Response.json({ ok: true });
+}
+
+/** The changed files of one of this user's open PRs, read from GitHub when they open its preview. Read only, so
+ *  fresh repo access is enough (the same as showing the card); nothing is saved. */
+async function files(req: Request, env: Env, s: Session): Promise<Response> {
+  if (req.headers.get("x-sente") !== "1") return new Response("forbidden", { status: 403 });
+  const { key } = (await req.json().catch(() => ({}))) as { key?: string };
+  const m = KEY_RE.exec(key || "");
+  if (!m || !isHost(m[1]) || m[1] !== GITHUB) return new Response("bad request", { status: 400 });
+  const [, host, owner, repo, num] = m;
+  const n = Number(num);
+  const row = await env.DB.prepare(
+    `SELECT r.installation_id AS inst, (${FRESH}) AS fresh, p.changed_files AS cf FROM cards c ` +
+    "JOIN repos r ON r.user_id = c.user_id AND r.host = c.host AND r.owner = c.owner AND r.name = c.repo " +
+    "JOIN installations i ON i.user_id = r.user_id AND i.installation_id = r.installation_id " +
+    "LEFT JOIN pr_status p ON p.user_id = c.user_id AND p.host = c.host AND p.owner = c.owner AND p.repo = c.repo AND p.number = c.number " +
+    "WHERE c.user_id = ? AND c.host = ? AND c.owner = ? AND c.repo = ? AND c.number = ? AND c.is_pr = 1",
+  ).bind(s.uid, host, owner, repo, n).first<{ inst: number | null; fresh: number; cf: number | null }>();
+  if (!row || !row.inst) return new Response("not found", { status: 404 });
+  if (!row.fresh) return new Response("sign in again", { status: 401 });
+  try {
+    const token = await installationToken(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY, row.inst);
+    const list = await pullFiles(token, { owner, name: repo }, n);
+    return Response.json(trimDiff(Array.isArray(list) ? list : [], row.cf ?? 0), { headers: { "cache-control": "no-store" } });
+  } catch {
+    return new Response("GitHub did not give the changes", { status: 502 });
+  }
 }
 
 /** Merge one PR, only when a signed-in person presses its Merge button (never from the cron or anything else).
@@ -497,6 +525,10 @@ export default {
     if (req.method === "POST" && url.pathname === "/api/mark") {
       if (!s) return new Response("sign in first", { status: 401 });
       return mark(req, env, s);
+    }
+    if (req.method === "POST" && url.pathname === "/api/files") {
+      if (!s) return new Response("sign in first", { status: 401 });
+      return files(req, env, s);
     }
     if (req.method === "POST" && url.pathname === "/api/merge") {
       if (!s) return new Response("sign in first", { status: 401 });

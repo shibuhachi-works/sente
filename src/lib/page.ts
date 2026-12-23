@@ -59,11 +59,19 @@ dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weigh
 .acct .as{margin:0 0 6px;padding:0 10px 8px;border-bottom:1px solid var(--line);font-size:13px;opacity:.8;display:flex;flex-direction:column}.acct .as b{font-size:15px;opacity:1}
 .acct .ml{margin:6px 10px 0;font-size:12px;opacity:.7}.acct .langs{display:flex;gap:4px;flex-wrap:wrap;padding:0 4px}.acct .langs .cur{padding:8px 10px;font-weight:700;border-radius:10px;background:var(--line)}
 .acct .out{border-top:1px solid var(--line);border-radius:0 0 10px 10px;margin-top:6px;color:var(--bad,#c0392b)!important}
+.b-diff{background:transparent;border-color:var(--line);color:var(--navy)}
+.diff{grid-column:1/-1;margin-top:6px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;max-height:70vh;overflow:auto;border:1px solid var(--line);border-radius:12px}
+.diff .df{border-top:1px solid var(--line)}.diff .df:first-child{border-top:0}
+.diff .dh{position:sticky;top:0;background:var(--card);padding:6px 10px;font-weight:700;display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.diff .dh .a{color:#1a7f37}.diff .dh .d{color:#cf222e}.diff .dh .st{opacity:.7;font-weight:400}
+.diff pre{margin:0;padding:4px 0;white-space:pre;overflow-x:auto}.diff pre span{display:block;padding:0 10px;min-width:max-content}
+.diff .ad{background:light-dark(#e6ffec,#12361f)}.diff .dl{background:light-dark(#ffebe9,#3d1418)}.diff .hk{color:var(--mut);background:light-dark(#f1f6fb,#10202f)}
+.diff .nt{padding:6px 10px;color:var(--mut);font-family:inherit}
 @media (max-width:560px){.acct .who{display:none}li{grid-template-columns:1fr}.acts{grid-column:1;grid-row:auto;justify-content:flex-start;max-width:none}.head{padding:16px}.badge{width:72px;height:72px}.badge b{font-size:28px}}`;
 
 /** Strings the script needs, as a JSON block (not executed, so the page keeps script-src 'self'). */
 function scriptStrings(t: Dict): string {
-  const s = { cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), merged: t.doneMerge, hold: t.doneHold, wait: t.doneWait, failed: t.failed };
+  const s = { show: t.showChanges, hide: t.hideChanges, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), merged: t.doneMerge, hold: t.doneHold, wait: t.doneWait, failed: t.failed };
   return JSON.stringify(s).replace(/</g, "\\u003c");
 }
 
@@ -120,7 +128,8 @@ function prItem(r: PrRow, group: Group, t: Dict): string {
   const merge = group === "ready" && r.can_merge && r.head_sha
     ? `<button class="b-merge" data-m="merge" data-sha="${esc(r.head_sha)}" data-t="${esc(`${r.repo} #${r.number}`)}">${esc(t.merge)}</button>` : "";
   return `<li data-k="${esc(keyOf(r))}"><span class="rr">${esc(r.repo)} #${r.number}</span>${link(r.host, r.url, r.title)}` +
-    `<span class="rf">${facts(r, t).map(esc).join(" · ")}</span><span class="acts">${merge}${sortButtons(t)}</span></li>`;
+    `<span class="rf">${facts(r, t).map(esc).join(" · ")}</span><span class="acts">${merge}<button class="b-diff" data-diff aria-expanded="false">${esc(t.showChanges)}</button>${sortButtons(t)}</span>` +
+    `<div class="diff" hidden></div></li>`;
 }
 
 function cardItem(c: CardRow, t: Dict): string {
@@ -163,6 +172,20 @@ const r=document.getElementById("readyn");if(r)r.textContent=document.querySelec
 const acct=document.querySelector("details.acct");
 document.addEventListener("click",e=>{if(acct&&acct.open&&!acct.contains(e.target))acct.open=false});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&acct&&acct.open){acct.open=false;acct.querySelector("summary").focus()}});
+const diffs=new WeakMap();
+const showDiff=async(b,li)=>{const box=li.querySelector(".diff");if(!box)return;
+if(!box.hidden){box.hidden=true;b.textContent=S.show;b.setAttribute("aria-expanded","false");return}
+box.hidden=false;b.textContent=S.hide;b.setAttribute("aria-expanded","true");if(diffs.has(li))return;
+box.textContent="";const w=document.createElement("p");w.className="nt";w.textContent=S.loading;box.append(w);
+let d=null,why="";try{const r=await fetch("/api/files",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k})});
+if(r.ok)d=await r.json();else why=await r.text()}catch(_){}
+box.textContent="";if(!d){const e=document.createElement("p");e.className="nt";e.textContent=why||S.failed;box.append(e);return}
+diffs.set(li,d);const el=(t,c,x)=>{const n=document.createElement(t);if(c)n.className=c;if(x!=null)n.textContent=x;return n};
+for(const f of d.files){const df=el("div","df");const h=el("div","dh");h.append(el("span","",f.from?f.from+" → "+f.name:f.name),el("span","st",f.status),el("span","a","+"+f.add),el("span","d","-"+f.del));df.append(h);
+if(f.patch==null){df.append(el("p","nt",S.noPatch))}else{const pre=el("pre");for(const line of f.patch.split("\\n")){const c=line[0];pre.append(el("span",c==="+"?"ad":c==="-"?"dl":c==="@"?"hk":"",line||" "))}df.append(pre);if(f.cut)df.append(el("p","nt",S.cut))}
+box.append(df)}
+if(d.more)box.append(el("p","nt",S.more.replace("\\u0001",String(d.files.length)).replace("\\u0002",String(d.total))))};
+document.addEventListener("click",e=>{const b=e.target.closest("button[data-diff]");if(b)showDiff(b,b.closest("li"))});
 document.addEventListener("click",async e=>{const b=e.target.closest("button[data-m]");if(!b)return;const li=b.closest("li");
 if(li.dataset.busy)return;const m=b.dataset.m;if(m==="merge"&&!(await ask(b.dataset.t)))return;
 li.dataset.busy="1";const bs=li.querySelectorAll("button[data-m]");bs.forEach(x=>x.disabled=true);
