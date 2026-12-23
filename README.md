@@ -1,0 +1,48 @@
+# sente
+
+> Working name. *Sente* (先手) is the move in Go and shogi that takes the initiative; read as 千手 it also means "a thousand hands".
+
+A command room for solo developers who run their products with a crew of AI workers.
+Every morning it lines up the pull requests, issues and decisions across all your repositories in one order, so you can clear them from the top on your phone. Pull requests come first, one per line, grouped into ready to merge, needs fixes and waiting, each with its review, tests, conflicts and size, and a Merge button where you can write.
+
+**Status: stage 1, under construction.** Not usable yet.
+
+## How it works
+
+- **One Cloudflare Worker** serves the page, the API, the GitHub webhook and (later) an MCP endpoint for AI agents.
+- **D1** keeps a copy of your cards (issue and PR titles, labels, scores). The page reads D1, not GitHub, so it stays fast and within API limits.
+- **A GitHub App** with these permissions: Issues and Pull requests (read and write, for labels and comments), Contents (read and write, only to merge a PR when you press its Merge button), Checks and Commit statuses (read, to show test results), Metadata (read). No access to Actions or settings. sente merges only when a person presses Merge, never on its own or from the cron, and only if the PR's head is still the commit you saw and its tests and review, read again at that moment, still put it in the ready group. On a branch with protection rules or rulesets, sente does not merge at all (merge it on GitHub), because the merge runs as the App and the App may be allowed where you are not.
+- **Labels are the source of truth.** Putting a card on hold adds `cc-hold`; waiting on someone adds `cc-wait`. Any human or AI sees the same state on GitHub.
+- **No stored tokens.** The App's private key lives in Worker secrets; short-lived installation tokens are created per use and never saved. Login is a signed cookie.
+
+## Develop
+
+```sh
+npm install
+npm test          # unit tests (Node 22)
+npm run typecheck
+npm run dev       # wrangler dev
+```
+
+Secrets (`wrangler secret put`, never committed): `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `SESSION_SECRET`.
+
+## Run your own (stage 1)
+
+1. `wrangler d1 create sente`, put the id in `wrangler.jsonc`, then `wrangler d1 migrations apply sente --remote`.
+2. Create a GitHub App from `app-manifest.json` (replace `example.invalid` with your Worker's address). Install it on your account and/or organizations and pick the repos to show.
+3. GitHub gives a PKCS#1 key; convert it once: `openssl pkcs8 -topk8 -nocrypt -in app.pem -out app-pkcs8.pem`.
+4. Set the secrets listed above with `wrangler secret put`, then `wrangler deploy`.
+
+Cards are copied from GitHub in slices: each run stays under 45 outgoing requests (Workers Free allows 50), so a large install fills in over a few runs. D1 queries are counted the same way (40 per run; the Free limit is 50). On a paid plan you can raise these with the `SUBREQUEST_BUDGET` and `D1_BUDGET` variables.
+
+Install the App on your account and on any organization you work in. At sign-in, sente asks GitHub (with your own token) which repos you can reach through each installation, and shows only those; Hold and Wait work only where you can triage or more; Merge only where you can write or more, and GitHub is asked again when you press it. That check is redone at every sign-in, and sente stops syncing for you if you have not signed in for 7 days.
+
+## Roadmap
+
+1. Sorting and ordering cards across repos (stage 1, this repo now)
+2. Products, goals, problems and KPIs, written by your own AI through MCP
+3. AI proposes improvement issues from the KPIs
+
+## License
+
+[AGPL-3.0](LICENSE). If you run a modified version for others over a network, you must offer them its source.

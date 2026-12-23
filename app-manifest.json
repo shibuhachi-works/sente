@@ -1,0 +1,24 @@
+{
+  "name": "sente",
+  "url": "https://github.com/shibuhachi-works/sente",
+  "hook_attributes": {
+    "url": "https://example.invalid/webhook"
+  },
+  "redirect_url": "https://example.invalid/auth/callback",
+  "callback_urls": [
+    "https://example.invalid/auth/callback"
+  ],
+  "public": false,
+  "default_permissions": {
+    "issues": "write",
+    "pull_requests": "write",
+    "contents": "write",
+    "checks": "read",
+    "statuses": "read",
+    "metadata": "read"
+  },
+  "default_events": [
+    "issues",
+    "pull_request"
+  ]
+}

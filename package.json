@@ -1,0 +1,20 @@
+{
+  "name": "sente",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A command room for solo developers working with AI crews (working name)",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "db:migrate:local": "wrangler d1 migrations apply sente --local"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20251201.0",
+    "typescript": "^5.6.0",
+    "wrangler": "^4.0.0"
+  }
+}

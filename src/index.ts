@@ -1,0 +1,558 @@
+// sente (working name): one Worker for the page, the API, the GitHub webhook and, later, the MCP endpoint.
+
+import { readSession, signSession, verifyWebhook, type Session } from "./lib/crypto.ts";
+import { type Access, addLabels, branchGuarded, mergeRole, getPull, mergePull, prState, type PrState, Budget, BudgetExhausted, currentLabels, installationRepos, installationToken, closedPage, issuesPage, loginUser, PAGE, removeLabel, type Repo } from "./lib/github.ts";
+import { safeUrl, toCard } from "./lib/cards.ts";
+import { GITHUB, isHost } from "./lib/hosts.ts";
+import { LABELS, labelChanges, markOf, type Mark } from "./lib/labels.ts";
+import { facts, type Group, groupOf, groupRows, type PrRow } from "./lib/prlist.ts";
+
+export interface Env {
+  DB: D1Database;
+  GITHUB_APP_ID: string;
+  GITHUB_APP_PRIVATE_KEY: string;
+  GITHUB_WEBHOOK_SECRET: string;
+  GITHUB_CLIENT_ID: string;
+  GITHUB_CLIENT_SECRET: string;
+  SESSION_SECRET: string;
+  /** Optional. External requests one invocation may make (default 45, under the Workers Free limit of 50). */
+  SUBREQUEST_BUDGET?: string;
+  /** Optional. D1 queries one sync run may make (default 40, under the Workers Free limit of 50). */
+  D1_BUDGET?: string;
+}
+
+const SOURCE_URL = "https://github.com/shibuhachi-works/sente";
+const DAY = 86_400_000;
+const budgetOf = (env: Env, used = 0) => new Budget(Math.max(0, (Number(env.SUBREQUEST_BUDGET) || 45) - used));
+// D1 has its own per-invocation limit (50 queries on Workers Free; a batch counts as one). Sync work stops at 40,
+// leaving room for the lease release and the request's own queries.
+const dbBudgetOf = (env: Env, used = 0) => new Budget(Math.max(0, (Number(env.D1_BUDGET) || 40) - used));
+
+/** A D1 handle that counts each query or batch against `b` and throws BudgetExhausted before going over. */
+export function meteredDB(db: D1Database, b: Budget): D1Database {
+  const wrap = (st: D1PreparedStatement): D1PreparedStatement => new Proxy(st, {
+    get(t, k) {
+      if (k === "__inner") return t;
+      if (k === "bind") return (...a: unknown[]) => wrap(t.bind(...a));
+      if (k === "run" || k === "all" || k === "first" || k === "raw") return (...a: unknown[]) => { b.take(); return (t as never as Record<string, (...x: unknown[]) => unknown>)[k as string](...a); };
+      const v = Reflect.get(t, k);
+      return typeof v === "function" ? v.bind(t) : v;
+    },
+  });
+  return new Proxy(db, {
+    get(t, k) {
+      if (k === "prepare") return (sql: string) => wrap(t.prepare(sql));
+      if (k === "batch") return (list: D1PreparedStatement[]) => { b.take(); return t.batch(list.map((x) => (x as never as { __inner?: D1PreparedStatement }).__inner ?? x)); };
+      const v = Reflect.get(t, k);
+      return typeof v === "function" ? v.bind(t) : v;
+    },
+  });
+}
+const CSP = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+const cookie = (req: Request, name: string) => (req.headers.get("cookie") || "").split(/;\s*/).find((c) => c.startsWith(name + "="))?.slice(name.length + 1) ?? null;
+const setCookie = (name: string, value: string, maxAge: number) => `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+const html = (body: string, extra: Record<string, string> = {}) =>
+  new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>sente</title>` +
+    `<body style="font-family:system-ui;max-width:40rem;margin:2rem auto;padding:0 1rem">${body}` +
+    // AGPL-3.0 section 13: users interacting over a network get a way to the source.
+    `<p style="margin-top:3rem;font-size:.8rem"><a href="${SOURCE_URL}">Source</a> (AGPL-3.0)</p></body></html>`,
+    { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": CSP, ...extra } });
+
+type CardRow = { host: string; owner: string; repo: string; number: number; is_pr: number; title: string; url: string; labels: string; kind: string };
+
+async function cardsOf(env: Env, uid: number): Promise<CardRow[]> {
+  // Only cards from installations whose repo access was checked at a recent login.
+  const r = await env.DB.prepare(
+    "SELECT c.host, c.owner, c.repo, c.number, c.is_pr, c.title, c.url, c.labels, c.kind FROM cards c " +
+    "JOIN repos r ON r.user_id = c.user_id AND r.host = c.host AND r.owner = c.owner AND r.name = c.repo " +
+    "JOIN installations i ON i.user_id = r.user_id AND i.installation_id = r.installation_id " +
+    `WHERE c.user_id = ? AND ${FRESH} ORDER BY c.created_at`,
+  ).bind(uid).all<CardRow>();
+  return r.results;
+}
+
+async function prRows(env: Env, uid: number): Promise<PrRow[]> {
+  // Open PRs from installations whose repo access was checked at a recent login, with their copied state.
+  const r = await env.DB.prepare(
+    "SELECT c.host, c.owner, c.repo, c.number, c.title, c.url, c.labels, c.created_at, r.can_merge, " +
+    "p.head_sha, p.merge_state, p.checks, p.review, p.review_comments, p.additions, p.deletions, p.changed_files FROM cards c " +
+    "JOIN repos r ON r.user_id = c.user_id AND r.host = c.host AND r.owner = c.owner AND r.name = c.repo " +
+    "JOIN installations i ON i.user_id = r.user_id AND i.installation_id = r.installation_id " +
+    "LEFT JOIN pr_status p ON p.user_id = c.user_id AND p.host = c.host AND p.owner = c.owner AND p.repo = c.repo AND p.number = c.number " +
+    `WHERE c.user_id = ? AND c.is_pr = 1 AND ${FRESH}`,
+  ).bind(uid).all<PrRow>();
+  return r.results;
+}
+
+const GROUP_TITLE: Record<Group, string> = { ready: "Ready to merge", fix: "Needs fixes", waiting: "Waiting for review or checks" };
+
+const SORT_BUTTONS = ` <button data-m="hold">Hold</button> <button data-m="wait">Wait</button>`;
+
+function prItem(r: PrRow, group: Group): string {
+  const u = safeUrl(r.host, r.url);
+  const title = u ? `<a href="${esc(u)}">${esc(r.title)}</a>` : esc(r.title);
+  // Merge only where GitHub lets this person write, and only for a PR in the ready group. The button carries the
+  // commit it was shown for; the server refuses if the PR has moved on since.
+  const merge = group === "ready" && r.can_merge && r.head_sha
+    ? ` <button data-m="merge" data-sha="${esc(r.head_sha)}" data-t="${esc(`${r.repo} #${r.number}`)}">Merge</button>` : "";
+  return `<li data-k="${esc(`${r.host}:${r.owner}/${r.repo}#${r.number}`)}"><small>${esc(r.repo)} #${r.number}</small> ${title}` +
+    `<br><small>${facts(r).map(esc).join(" · ")}</small><br>${merge}${SORT_BUTTONS}</li>`;
+}
+
+async function home(env: Env, s: Session | null): Promise<Response> {
+  if (!s) return html(`<h1>sente</h1><p>A command room for solo developers working with AI crews.</p><p><a href="/auth/login">Sign in with GitHub</a></p>`);
+  if (await needsSignIn(env, s.uid)) {
+    return html(`<h1>sente</h1><p>Please <a href="/auth/login">sign in again</a> so sente can check which repos you can still see.</p>`);
+  }
+  const todo = (labels: string) => markOf(JSON.parse(labels)) === "todo";
+  // Pull requests first, one per line, grouped by what they need; then the other cards.
+  const groups = groupRows((await prRows(env, s.uid)).filter((r) => todo(r.labels)));
+  const prs = (["ready", "fix", "waiting"] as Group[]).filter((g) => groups[g].length)
+    .map((g) => `<h2>${GROUP_TITLE[g]} (${groups[g].length})</h2><ul>${groups[g].map((r) => prItem(r, g)).join("")}</ul>`).join("");
+  const rest = (await cardsOf(env, s.uid)).filter((c) => !c.is_pr && todo(c.labels));
+  const li = rest.map((c) => {
+    const u = safeUrl(c.host, c.url);
+    return `<li data-k="${esc(`${c.host}:${c.owner}/${c.repo}#${c.number}`)}"><b>${esc(c.kind)}</b> ${u ? `<a href="${esc(u)}">${esc(c.title)}</a>` : esc(c.title)} <small>${esc(c.repo)} #${c.number}</small>` +
+      SORT_BUTTONS + `</li>`;
+  }).join("");
+  const n = groups.ready.length + groups.fix.length + groups.waiting.length;
+  return html(`<h1>Today</h1><p>${esc(s.login)} · ${n} pull requests · ${rest.length} other cards · <a href="/auth/logout">Sign out</a></p>` +
+    `${prs || "<p>No open pull requests.</p>"}<h2>Issues and decisions (${rest.length})</h2><ul>${li}</ul><script src="/app.js"></script>`);
+}
+
+// Buttons call /api/mark; the custom header plus SameSite cookies keep other sites from posting.
+// While one card is being updated, all of its buttons stay disabled, so two sorts never race.
+const APP_JS = `document.addEventListener("click",async e=>{const b=e.target.closest("button[data-m]");if(!b)return;const li=b.closest("li");
+if(li.dataset.busy)return;const m=b.dataset.m;
+if(m==="merge"&&!confirm("Merge "+b.dataset.t+" on GitHub?"))return;
+li.dataset.busy="1";const bs=li.querySelectorAll("button[data-m]");bs.forEach(x=>x.disabled=true);
+let ok=false,why="";try{const r=m==="merge"
+?await fetch("/api/merge",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,sha:b.dataset.sha})})
+:await fetch("/api/mark",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,mark:m})});
+ok=r.ok;if(!ok)why=await r.text()}catch(_){}
+if(ok)li.remove();else{delete li.dataset.busy;bs.forEach(x=>x.disabled=false);alert(why||"Could not update GitHub")}});`;
+
+// host:owner/repo#number
+const KEY_RE = /^([a-z]+):([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)#([0-9]+)$/;
+
+async function mark(req: Request, env: Env, s: Session): Promise<Response> {
+  if (req.headers.get("x-sente") !== "1") return new Response("forbidden", { status: 403 });
+  const { key, mark } = (await req.json().catch(() => ({}))) as { key?: string; mark?: Mark };
+  const m = KEY_RE.exec(key || "");
+  if (!m || !isHost(m[1]) || m[1] !== GITHUB || !["hold", "wait", "todo"].includes(mark as string)) return new Response("bad request", { status: 400 });
+  const [, host, owner, repo, num] = m;
+  const row = await env.DB.prepare(
+    `SELECT r.installation_id AS inst, r.can_write AS w, (${FRESH}) AS fresh FROM cards c ` +
+    "JOIN repos r ON r.user_id = c.user_id AND r.host = c.host AND r.owner = c.owner AND r.name = c.repo " +
+    "JOIN installations i ON i.user_id = r.user_id AND i.installation_id = r.installation_id " +
+    "WHERE c.user_id = ? AND c.host = ? AND c.owner = ? AND c.repo = ? AND c.number = ?",
+  ).bind(s.uid, host, owner, repo, Number(num)).first<{ inst: number | null; w: number; fresh: number }>();
+  if (!row || !row.inst) return new Response("not found", { status: 404 }); // only the user's own cards
+  // Permissions older than ACCESS_DAYS are not trusted: GitHub may have taken them away since.
+  if (!row.fresh) return new Response("sign in again", { status: 401 });
+  // The App could change labels anywhere it is installed; act only where this person may change them on GitHub.
+  if (!row.w) return new Response("you cannot change labels in this repo", { status: 403 });
+  const token = await installationToken(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY, row.inst);
+  // Work from GitHub's labels now, not the copy in D1: a person or an AI may have changed them since the last sync.
+  const labels = await currentLabels(token, { owner, name: repo }, Number(num));
+  const { add, remove } = labelChanges(labels, mark as Mark);
+  await addLabels(token, { owner, name: repo }, Number(num), add);
+  // Remove every sorting label except the one asked for, even one we did not see, so the card ends with one mark
+  // if another update added one in between. A label that is already gone is fine.
+  const keep = mark === "todo" ? null : LABELS[mark as "hold" | "wait"];
+  for (const l of Object.values(LABELS)) {
+    if (l !== keep) await removeLabel(token, { owner, name: repo }, Number(num), l, true);
+  }
+  const ours = Object.values(LABELS) as string[];
+  const next = labels.filter((l) => !ours.includes(l)).concat(mark === "todo" ? [] : [LABELS[mark as "hold" | "wait"]]);
+  await env.DB.batch([
+    env.DB.prepare("UPDATE cards SET labels = ? WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(JSON.stringify(next), s.uid, host, owner, repo, Number(num)),
+    // A scan under way may have staged this card already; keep the new mark there too so the swap does not undo it.
+    env.DB.prepare("UPDATE cards_stage SET labels = ? WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(JSON.stringify(next), s.uid, host, owner, repo, Number(num)),
+    env.DB.prepare("INSERT INTO history (user_id, host, owner, repo, number, action) VALUES (?, ?, ?, ?, ?, ?)").bind(s.uid, host, owner, repo, Number(num), mark as string),
+  ]);
+  return Response.json({ ok: true });
+}
+
+/** Merge one PR, only when a signed-in person presses its Merge button (never from the cron or anything else).
+ *  Refused unless: the card is this user's open PR, their repo access is fresh, GitHub says right now that they
+ *  can write there,
+ *  and the PR's head is still the commit the page showed and GitHub says it merges cleanly right now. */
+async function merge(req: Request, env: Env, s: Session): Promise<Response> {
+  if (req.headers.get("x-sente") !== "1") return new Response("forbidden", { status: 403 });
+  const { key, sha } = (await req.json().catch(() => ({}))) as { key?: string; sha?: string };
+  const m = KEY_RE.exec(key || "");
+  if (!m || !isHost(m[1]) || m[1] !== GITHUB || typeof sha !== "string" || !/^[0-9a-f]{40}$/.test(sha)) return new Response("bad request", { status: 400 });
+  const [, host, owner, repo, num] = m;
+  const n = Number(num);
+  const row = await env.DB.prepare(
+    `SELECT r.installation_id AS inst, r.can_merge AS can, (${FRESH}) AS fresh, p.head_sha AS shown FROM cards c ` +
+    "JOIN repos r ON r.user_id = c.user_id AND r.host = c.host AND r.owner = c.owner AND r.name = c.repo " +
+    "JOIN installations i ON i.user_id = r.user_id AND i.installation_id = r.installation_id " +
+    "LEFT JOIN pr_status p ON p.user_id = c.user_id AND p.host = c.host AND p.owner = c.owner AND p.repo = c.repo AND p.number = c.number " +
+    "WHERE c.user_id = ? AND c.host = ? AND c.owner = ? AND c.repo = ? AND c.number = ? AND c.is_pr = 1",
+  ).bind(s.uid, host, owner, repo, n).first<{ inst: number | null; can: number; fresh: number; shown: string | null }>();
+  if (!row || !row.inst) return new Response("not found", { status: 404 });
+  if (!row.fresh) return new Response("sign in again", { status: 401 });
+  if (!row.can) return new Response("you cannot merge in this repo", { status: 403 });
+  if (row.shown !== sha) return new Response("this pull request changed; reload the page", { status: 409 });
+  const token = await installationToken(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY, row.inst);
+  const r = { owner, name: repo };
+  // The token acts as the App, not as this person, so ask GitHub now whether they still may merge here:
+  // the copy from sign-in can be up to ACCESS_DAYS old, and access may have been taken away since.
+  if (!(await mergeRole(token, r, s.login))) return new Response("you cannot merge in this repo", { status: 403 });
+  // Look again on GitHub right before merging: the copy may be up to a few minutes old.
+  const pr = await getPull(token, r, n);
+  if (pr.state !== "open" || pr.head.sha !== sha) return new Response("this pull request changed; reload the page", { status: 409 });
+  if (pr.mergeable_state !== "clean") return new Response("GitHub says this pull request cannot be merged cleanly right now", { status: 409 });
+  // Branch protection and rulesets can name who may merge (admins too), and the App may be let through where
+  // this person is not. sente can't read those lists for a person, so it merges nothing on a guarded branch.
+  if (await branchGuarded(token, r, pr.base?.ref ?? "")) {
+    return new Response("this branch has protection rules, so merge it on GitHub instead", { status: 403 });
+  }
+  // Checks and the review bot's verdict can change without a new commit, so read them again too, and merge only
+  // if the PR is still in the ready group. The fresh state is saved, so a reload shows why.
+  const live = await prState(token, r, n, undefined, pr);
+  if (live.head_sha !== sha || groupOf({ ...live } as unknown as PrRow) !== "ready") {
+    await env.DB.prepare(
+      "INSERT OR REPLACE INTO pr_status (user_id, host, owner, repo, number, head_sha, merge_state, checks, review, review_comments, additions, deletions, changed_files, checked_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))",
+    ).bind(s.uid, host, owner, repo, n, live.head_sha, live.merge_state, live.checks, live.review, live.review_comments, live.additions, live.deletions, live.changed_files).run();
+    return new Response("checks or the review changed and this pull request is no longer ready; reload the page", { status: 409 });
+  }
+  // The checks above took several requests, and a PR's target branch can be changed in that time (the merge
+  // call names only the head commit, not the target). Read the PR once more and merge only if both the head
+  // and the target are still the ones checked. This narrows the gap to one request; it cannot close it.
+  const base = pr.base?.ref ?? "";
+  const again = await getPull(token, r, n);
+  if (again.state !== "open" || again.head.sha !== sha || (again.base?.ref ?? "") !== base) {
+    return new Response("this pull request changed; reload the page", { status: 409 });
+  }
+  try {
+    await mergePull(token, r, n, sha); // GitHub also refuses if the head moved in between
+  } catch (e) {
+    return new Response(e instanceof Error && e.message.startsWith("GitHub 409") ? "this pull request changed; reload the page" : "GitHub did not merge it", { status: 409 });
+  }
+  const where = [s.uid, host, owner, repo, n] as const;
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM cards WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(...where),
+    // The staged copy of a scan under way is left alone: the scan's own closed-item pass takes the merged PR out
+    // and counts it, so the next page is still worked out right.
+    env.DB.prepare("DELETE FROM pr_status WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(...where),
+    env.DB.prepare("INSERT INTO history (user_id, host, owner, repo, number, action) VALUES (?, ?, ?, ?, ?, 'merge')").bind(...where),
+  ]);
+  return Response.json({ ok: true });
+}
+
+/** Bring one user's cards closer to GitHub within a request budget.
+ *  The repo list is refreshed first. Then repos are read page by page into a staging table, with the next page
+ *  saved after each one, so a repo too big for one run continues in the next. Its cards are replaced only once
+ *  every page has been read; until then the earlier copy stays. Repos part-way through go first, then the oldest. */
+/** One sync at a time per repo: a lease that expires by itself if a run dies. */
+async function takeLease(env: Env, uid: number, repo: Repo): Promise<boolean> {
+  const r = await env.DB.prepare(
+    "UPDATE repos SET lease_until = datetime('now', '+5 minutes') WHERE user_id = ? AND host = ? AND owner = ? AND name = ? " +
+    "AND (lease_until IS NULL OR lease_until < datetime('now'))",
+  ).bind(uid, GITHUB, repo.owner, repo.name).run();
+  const res = r as unknown as { meta?: { changes?: number }; changes?: number };
+  return (res.meta?.changes ?? res.changes ?? 0) > 0;
+}
+
+/** Login stores, per user, the installations they can see and the repos they can reach through each; sync works
+ *  only within that list (and drops repos that left an installation). The list is refreshed at every login and is
+ *  trusted for ACCESS_DAYS per installation; after that the installation is not synced or shown until the user signs in again. */
+const ACCESS_DAYS = 7;
+// SQL: an installation (alias i) whose repo access was read in full at a recent login.
+const FRESH = `i.checked_at IS NOT NULL AND i.checked_at >= datetime('now', '-${ACCESS_DAYS} days')`;
+
+/** True when the user has installations but none was checked recently enough to trust. */
+async function needsSignIn(env: Env, uid: number): Promise<boolean> {
+  const r = await env.DB.prepare(`SELECT COUNT(*) AS n, SUM(${FRESH}) AS fresh FROM installations i WHERE i.user_id = ?`).bind(uid).first<{ n: number; fresh: number | null }>();
+  return !!r && r.n > 0 && !r.fresh;
+}
+
+/** Save what login found: the user's installations and, for each one read in full, the repos they can reach. */
+export async function saveAccess(env: Env, uid: number, installations: Access[]): Promise<void> {
+  const stmts: D1PreparedStatement[] = [];
+  const drop = (owner: string, name: string) => {
+    stmts.push(env.DB.prepare("DELETE FROM cards WHERE user_id = ? AND host = ? AND owner = ? AND repo = ?").bind(uid, GITHUB, owner, name));
+    stmts.push(env.DB.prepare("DELETE FROM cards_stage WHERE user_id = ? AND host = ? AND owner = ? AND repo = ?").bind(uid, GITHUB, owner, name));
+    stmts.push(env.DB.prepare("DELETE FROM pr_status WHERE user_id = ? AND host = ? AND owner = ? AND repo = ?").bind(uid, GITHUB, owner, name));
+    stmts.push(env.DB.prepare("DELETE FROM repos WHERE user_id = ? AND host = ? AND owner = ? AND name = ?").bind(uid, GITHUB, owner, name));
+  };
+  const ids = new Set(installations.map((i) => i.id));
+  const have = await env.DB.prepare("SELECT owner, name, installation_id FROM repos WHERE user_id = ? AND host = ?").bind(uid, GITHUB).all<Repo & { installation_id: number | null }>();
+  const keep = new Map<number, Set<string>>();
+  for (const i of installations) if (i.repos) keep.set(i.id, new Set(i.repos.map((r) => `${r.owner}/${r.name}`)));
+  for (const r of have.results) {
+    const inst = r.installation_id;
+    if (inst === null || !ids.has(inst)) { drop(r.owner, r.name); continue; } // the installation is gone
+    const k = keep.get(inst);
+    if (k && !k.has(`${r.owner}/${r.name}`)) drop(r.owner, r.name); // no longer reachable for this person
+  }
+  const known = await env.DB.prepare("SELECT installation_id FROM installations WHERE user_id = ?").bind(uid).all<{ installation_id: number }>();
+  for (const k of known.results) {
+    if (!ids.has(k.installation_id)) stmts.push(env.DB.prepare("DELETE FROM installations WHERE user_id = ? AND installation_id = ?").bind(uid, k.installation_id));
+  }
+  for (const i of installations) {
+    // Only an installation whose repo list was read in full gets a new check time; one that could not be read
+    // keeps its old time, so its old permissions still run out after ACCESS_DAYS.
+    stmts.push(env.DB.prepare(
+      "INSERT INTO installations (user_id, installation_id, checked_at) VALUES (?, ?, CASE WHEN ? THEN datetime('now') END) " +
+      "ON CONFLICT(user_id, installation_id) DO UPDATE SET checked_at = COALESCE(excluded.checked_at, installations.checked_at)",
+    ).bind(uid, i.id, i.repos ? 1 : 0));
+    for (const r of i.repos ?? []) {
+      stmts.push(env.DB.prepare(
+        "INSERT INTO repos (user_id, host, owner, name, installation_id, can_write, can_merge) VALUES (?, ?, ?, ?, ?, ?, ?) " +
+        "ON CONFLICT(user_id, host, owner, name) DO UPDATE SET installation_id = excluded.installation_id, can_write = excluded.can_write, can_merge = excluded.can_merge",
+      ).bind(uid, GITHUB, r.owner, r.name, i.id, r.canWrite ? 1 : 0, r.canMerge ? 1 : 0));
+    }
+  }
+  await env.DB.batch(stmts);
+}
+
+export async function syncUser(rawEnv: Env, uid: number, budget: Budget, dbBudget: Budget = dbBudgetOf(rawEnv)): Promise<{ synced: number; done: boolean }> {
+  const env = { ...rawEnv, DB: meteredDB(rawEnv.DB, dbBudget) };
+  let synced = 0;
+  try {
+    // Moves this user to the back of the cron's queue, even when there are no repos.
+    await env.DB.prepare("UPDATE users SET sync_tried_at = datetime('now') WHERE id = ?").bind(uid).run();
+    // Trusted installations only, the one tried longest ago first, so every installation gets a turn across runs.
+    const insts = await env.DB.prepare(
+      `SELECT installation_id FROM installations i WHERE i.user_id = ? AND ${FRESH} ORDER BY i.sync_tried_at IS NOT NULL, i.sync_tried_at, i.installation_id`,
+    ).bind(uid).all<{ installation_id: number }>();
+    for (const { installation_id: inst } of insts.results) {
+      await env.DB.prepare("UPDATE installations SET sync_tried_at = datetime('now') WHERE user_id = ? AND installation_id = ?").bind(uid, inst).run();
+      const token = await installationToken(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY, inst, budget);
+      await dropLeftRepos(env, uid, inst, await installationRepos(token, budget));
+      // PR states get up to half of what is left, so they move forward even when cards take the rest.
+      await refreshPrStates(env, uid, token, inst, budget, Math.floor(budget.left / 2));
+      const order = await env.DB.prepare(
+        "SELECT owner, name, scan_started_at, next_page FROM repos WHERE user_id = ? AND host = ? AND installation_id = ? ORDER BY scan_started_at IS NULL, synced_at IS NOT NULL, synced_at",
+      ).bind(uid, GITHUB, inst).all<Repo & { scan_started_at: string | null; next_page: number | null }>();
+      for (const repo of order.results) {
+        if (!(await takeLease(env, uid, repo))) continue; // another sync is on this repo now
+        try {
+          await syncRepo(env, uid, token, repo, repo.scan_started_at, repo.next_page ?? 1, budget);
+          synced++;
+        } finally {
+          // Raw handle: the release must run even when the sync's own allowance is used up.
+          await rawEnv.DB.prepare("UPDATE repos SET lease_until = NULL WHERE user_id = ? AND host = ? AND owner = ? AND name = ?").bind(uid, GITHUB, repo.owner, repo.name).run();
+        }
+      }
+    }
+    return { synced, done: true };
+  } catch (e) {
+    if (e instanceof BudgetExhausted) return { synced, done: false };
+    throw e;
+  }
+}
+
+async function syncRepo(env: Env, uid: number, token: string, repo: Repo, scanStartedAt: string | null, nextPage: number, budget: Budget): Promise<void> {
+  const where = [uid, GITHUB, repo.owner, repo.name] as const;
+  let started = scanStartedAt;
+  let page = 1;
+  if (!started) {
+    // A fresh scan. Note when it started, so closures after that can be taken out before the swap.
+    started = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM cards_stage WHERE user_id = ? AND host = ? AND owner = ? AND repo = ?").bind(...where),
+      env.DB.prepare("UPDATE repos SET scan_started_at = ?, next_page = 1 WHERE user_id = ? AND host = ? AND owner = ? AND name = ?").bind(started, ...where),
+    ]);
+  } else {
+    // Resuming. Items are read oldest first. Staged items that closed since the scan started moved the rest of
+    // the list up by that many, so step back far enough to cover them; a reopened older item only moves it down,
+    // which re-reads rows (INSERT OR REPLACE keeps one). The page always moves forward from here, so a scan ends.
+    await dropClosed(env, uid, token, repo, started, budget);
+    const shift = (await env.DB.prepare("SELECT closed_shift FROM repos WHERE user_id = ? AND host = ? AND owner = ? AND name = ?").bind(...where).first<{ closed_shift: number }>())?.closed_shift ?? 0;
+    page = Math.max(1, Math.floor(((nextPage - 1) * PAGE - shift) / PAGE) + 1);
+  }
+  for (;; page++) {
+    const items = await issuesPage(token, repo, page, budget); // throws BudgetExhausted; staged rows and next_page stay
+    const stmts = items.map((i) => {
+      const c = toCard(repo, i);
+      return env.DB.prepare("INSERT OR REPLACE INTO cards_stage (user_id, host, owner, repo, number, is_pr, title, url, labels, kind, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(uid, c.host, c.owner, c.repo, c.number, c.is_pr ? 1 : 0, c.title, c.url, JSON.stringify(c.labels), c.kind, c.created_at);
+    });
+    if (items.length === PAGE) {
+      stmts.push(env.DB.prepare("UPDATE repos SET next_page = ?, closed_shift = 0 WHERE user_id = ? AND host = ? AND owner = ? AND name = ?").bind(page + 1, ...where));
+      await env.DB.batch(stmts);
+      continue;
+    }
+    // Last page. Take out anything that closed while the scan ran, then swap the staged copy in, all at once.
+    // (An open item skipped because another closed mid-run is picked up by the next scan.)
+    if (stmts.length) await env.DB.batch(stmts);
+    await dropClosed(env, uid, token, repo, started, budget);
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM cards WHERE user_id = ? AND host = ? AND owner = ? AND repo = ?").bind(...where),
+      env.DB.prepare("INSERT INTO cards (user_id, host, owner, repo, number, is_pr, title, url, labels, kind, created_at) " +
+        "SELECT user_id, host, owner, repo, number, is_pr, title, url, labels, kind, created_at FROM cards_stage WHERE user_id = ? AND host = ? AND owner = ? AND repo = ?").bind(...where),
+      env.DB.prepare("DELETE FROM cards_stage WHERE user_id = ? AND host = ? AND owner = ? AND repo = ?").bind(...where),
+      // States of PRs that are no longer open go with their cards.
+      env.DB.prepare("DELETE FROM pr_status WHERE user_id = ?1 AND host = ?2 AND owner = ?3 AND repo = ?4 AND number NOT IN (SELECT number FROM cards WHERE user_id = ?1 AND host = ?2 AND owner = ?3 AND repo = ?4)").bind(...where),
+      env.DB.prepare("UPDATE repos SET synced_at = datetime('now'), scan_started_at = NULL, next_page = NULL, closed_shift = 0 WHERE user_id = ? AND host = ? AND owner = ? AND name = ?").bind(...where),
+    ]);
+    return;
+  }
+}
+
+/** Take items closed since `since` out of the staged copy, one page at a time. After each page the progress is
+ *  saved: scan_started_at moves up to the last item's update time, and closed_shift counts the staged rows taken
+ *  out, so many closures are worked through across runs instead of starting over each time. */
+async function dropClosed(env: Env, uid: number, token: string, repo: Repo, since: string, budget: Budget): Promise<void> {
+  const where = [uid, GITHUB, repo.owner, repo.name] as const;
+  let mark = since;
+  for (;;) {
+    const items = await closedPage(token, repo, mark, 1, budget); // always page 1: the mark moves instead
+    const fresh = items.filter((i) => (i.updated_at ?? mark) >= mark);
+    if (!fresh.length) return;
+    const last = fresh[fresh.length - 1].updated_at ?? mark;
+    const res = await env.DB.batch([
+      ...fresh.map((i) => env.DB.prepare("DELETE FROM cards_stage WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(...where, i.number)),
+    ]);
+    const dropped = (res as unknown as { meta?: { changes?: number } }[]).reduce((sum, r) => sum + (r?.meta?.changes ?? 0), 0);
+    await env.DB.prepare("UPDATE repos SET scan_started_at = ?, closed_shift = closed_shift + ? WHERE user_id = ? AND host = ? AND owner = ? AND name = ?").bind(last, dropped, ...where).run();
+    if (items.length < PAGE) return;
+    if (last === mark) return; // a full page all updated in the same second; the next scan picks up the rest
+    mark = last;
+  }
+}
+
+/** How long a PR's state is trusted before it is read again. */
+const PR_STATE_MINUTES = 10;
+const PR_STATE_COST = 5; // requests per PR: the PR, check runs, commit statuses, reviews, the bot's comments
+
+/** Read the state of open PRs whose copy is missing or older than PR_STATE_MINUTES, oldest first, using at most
+ *  `max` requests. States are written once at the end; a run cut short still saves what it read. */
+async function refreshPrStates(env: Env, uid: number, token: string, inst: number, budget: Budget, max: number): Promise<void> {
+  const n = Math.floor(Math.min(max, budget.left) / PR_STATE_COST);
+  if (n <= 0) return;
+  const due = await env.DB.prepare(
+    "SELECT c.owner, c.repo, c.number FROM cards c " +
+    "JOIN repos r ON r.user_id = c.user_id AND r.host = c.host AND r.owner = c.owner AND r.name = c.repo " +
+    "LEFT JOIN pr_status p ON p.user_id = c.user_id AND p.host = c.host AND p.owner = c.owner AND p.repo = c.repo AND p.number = c.number " +
+    `WHERE c.user_id = ? AND c.host = ? AND c.is_pr = 1 AND r.installation_id = ? AND (p.checked_at IS NULL OR p.checked_at < datetime('now', '-${PR_STATE_MINUTES} minutes')) ` +
+    "ORDER BY p.checked_at IS NOT NULL, p.checked_at LIMIT ?",
+  ).bind(uid, GITHUB, inst, n).all<{ owner: string; repo: string; number: number }>();
+  const stmts: D1PreparedStatement[] = [];
+  try {
+    for (const c of due.results) {
+      let st: PrState;
+      try {
+        st = await prState(token, { owner: c.owner, name: c.repo }, c.number, budget);
+      } catch (e) {
+        if (e instanceof BudgetExhausted) throw e;
+        // One PR that cannot be read (for example, an installation that has not yet approved a new permission)
+        // must not stop the rest, or the card sync after it. Its row says it could not be read, which keeps it
+        // out of the ready group, and it is tried again after PR_STATE_MINUTES like any other.
+        st = { head_sha: "", merge_state: "unreadable", checks: "none", review: "none", review_comments: 0, additions: 0, deletions: 0, changed_files: 0 };
+      }
+      stmts.push(env.DB.prepare(
+        "INSERT OR REPLACE INTO pr_status (user_id, host, owner, repo, number, head_sha, merge_state, checks, review, review_comments, additions, deletions, changed_files, checked_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))",
+      ).bind(uid, GITHUB, c.owner, c.repo, c.number, st.head_sha, st.merge_state, st.checks, st.review, st.review_comments, st.additions, st.deletions, st.changed_files));
+    }
+  } finally {
+    if (stmts.length) await env.DB.batch(stmts);
+  }
+}
+
+/** Drop repos (and their cards) that were removed from an installation since the user's last login. */
+async function dropLeftRepos(env: Env, uid: number, inst: number, repos: Repo[]): Promise<void> {
+  const still = new Set(repos.map((r) => `${r.owner}/${r.name}`));
+  const have = await env.DB.prepare("SELECT owner, name FROM repos WHERE user_id = ? AND host = ? AND installation_id = ?").bind(uid, GITHUB, inst).all<Repo>();
+  const stmts: D1PreparedStatement[] = [];
+  for (const r of have.results) {
+    if (still.has(`${r.owner}/${r.name}`)) continue;
+    stmts.push(env.DB.prepare("DELETE FROM cards WHERE user_id = ? AND host = ? AND owner = ? AND repo = ?").bind(uid, GITHUB, r.owner, r.name));
+    stmts.push(env.DB.prepare("DELETE FROM cards_stage WHERE user_id = ? AND host = ? AND owner = ? AND repo = ?").bind(uid, GITHUB, r.owner, r.name));
+    stmts.push(env.DB.prepare("DELETE FROM pr_status WHERE user_id = ? AND host = ? AND owner = ? AND repo = ?").bind(uid, GITHUB, r.owner, r.name));
+    stmts.push(env.DB.prepare("DELETE FROM repos WHERE user_id = ? AND host = ? AND owner = ? AND name = ?").bind(uid, GITHUB, r.owner, r.name));
+  }
+  if (stmts.length) await env.DB.batch(stmts);
+}
+
+/** Forget a user's copied cards and repos, for when no supported installation is left. */
+async function forgetCards(env: Env, uid: number): Promise<void> {
+  await env.DB.batch([
+    // GitHub's copies only: installations belong to GitHub, and cards from another host would not depend on them.
+    env.DB.prepare("DELETE FROM cards WHERE user_id = ? AND host = ?").bind(uid, GITHUB),
+    env.DB.prepare("DELETE FROM cards_stage WHERE user_id = ? AND host = ?").bind(uid, GITHUB),
+    env.DB.prepare("DELETE FROM pr_status WHERE user_id = ? AND host = ?").bind(uid, GITHUB),
+    env.DB.prepare("DELETE FROM repos WHERE user_id = ? AND host = ?").bind(uid, GITHUB),
+    env.DB.prepare("DELETE FROM installations WHERE user_id = ?").bind(uid),
+  ]);
+}
+
+export default {
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(req.url);
+    const s = await readSession(env.SESSION_SECRET, cookie(req, "sente"));
+
+    if (req.method === "GET" && url.pathname === "/") return home(env, s);
+    if (req.method === "GET" && url.pathname === "/app.js") return new Response(APP_JS, { headers: { "content-type": "text/javascript" } });
+    if (req.method === "GET" && url.pathname === "/health") return Response.json({ ok: true });
+
+    if (req.method === "GET" && url.pathname === "/auth/login") {
+      const state = crypto.randomUUID();
+      const to = `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(env.GITHUB_CLIENT_ID)}&state=${state}`;
+      return new Response(null, { status: 302, headers: { location: to, "set-cookie": setCookie("sente_state", state, 600) } });
+    }
+    if (req.method === "GET" && url.pathname === "/auth/callback") {
+      const state = url.searchParams.get("state");
+      if (!state || state !== cookie(req, "sente_state")) return new Response("bad state", { status: 400 });
+      const u = await loginUser(env.GITHUB_CLIENT_ID, env.GITHUB_CLIENT_SECRET, url.searchParams.get("code") || "", budgetOf(env));
+      await env.DB.prepare("INSERT INTO users (id, login) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET login = excluded.login").bind(u.id, u.login).run();
+      if (u.installations.length) await saveAccess(env, u.id, u.installations);
+      else await forgetCards(env, u.id);
+      // Sign-in finishes without waiting for GitHub. A first slice of the sync runs after the response,
+      // within what is left of this invocation's budget (sign-in itself made u.requests requests); the cron does the rest.
+      if (u.installations.length) ctx.waitUntil(syncUser(env, u.id, budgetOf(env, u.requests), dbBudgetOf(env, 4)).catch(() => undefined));
+      const v = await signSession(env.SESSION_SECRET, { uid: u.id, login: u.login, exp: Date.now() + ACCESS_DAYS * DAY });
+      const h = new Headers({ location: "/" });
+      h.append("set-cookie", setCookie("sente", v, ACCESS_DAYS * 86_400));
+      h.append("set-cookie", setCookie("sente_state", "", 0));
+      return new Response(null, { status: 302, headers: h });
+    }
+    if (req.method === "GET" && url.pathname === "/auth/logout") {
+      return new Response(null, { status: 302, headers: { location: "/", "set-cookie": setCookie("sente", "", 0) } });
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/mark") {
+      if (!s) return new Response("sign in first", { status: 401 });
+      return mark(req, env, s);
+    }
+    if (req.method === "POST" && url.pathname === "/api/merge") {
+      if (!s) return new Response("sign in first", { status: 401 });
+      return merge(req, env, s);
+    }
+
+    if (req.method === "POST" && url.pathname === "/webhook") {
+      const body = await req.text();
+      if (!(await verifyWebhook(env.GITHUB_WEBHOOK_SECRET, body, req.headers.get("x-hub-signature-256")))) {
+        return new Response("bad signature", { status: 401 });
+      }
+      // Next PR: update the copied labels in D1 for issues and pull_request events.
+      return new Response(null, { status: 204 });
+    }
+    return new Response("not found", { status: 404 });
+  },
+
+  async scheduled(_ctrl: ScheduledController, env: Env): Promise<void> {
+    // One budget for the whole run; users whose copy is oldest go first, so everyone moves forward over runs.
+    const budget = budgetOf(env);
+    const dbBudget = dbBudgetOf(env, 1); // the query below
+    const users = await env.DB.prepare(
+      // Only users whose repo access was checked at a recent login (see ACCESS_DAYS).
+      "SELECT u.id FROM users u LEFT JOIN repos r ON r.user_id = u.id " +
+      `WHERE EXISTS (SELECT 1 FROM installations i WHERE i.user_id = u.id AND ${FRESH}) ` +
+      "GROUP BY u.id ORDER BY MAX(r.scan_started_at IS NOT NULL) DESC, u.sync_tried_at IS NOT NULL, u.sync_tried_at, u.id",
+    ).all<{ id: number }>();
+    for (const u of users.results) {
+      if (budget.left <= 0 || dbBudget.left <= 0) break;
+      try { await syncUser(env, u.id, budget, dbBudget); } catch { /* one user's failure does not stop the others */ }
+    }
+  },
+} satisfies ExportedHandler<Env>;

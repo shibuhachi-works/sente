@@ -1,0 +1,4 @@
+# gitleaks settings for sente. Starts from the default rules.
+# Add an allowlist entry only for a confirmed false positive, with the reason next to it.
+[extend]
+useDefault = true
