@@ -26,6 +26,8 @@ npm run dev       # wrangler dev
 
 Secrets (`wrangler secret put`, never committed): `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `SESSION_SECRET`.
 
+Optional: `ALLOWED_LOGINS`, a list of GitHub logins (commas or spaces between them) allowed to sign in. Leave it unset to let anyone in; set it to keep your instance to yourself or a few testers.
+
 ## Run your own (stage 1)
 
 1. `wrangler d1 create sente`, put the id in `wrangler.jsonc`, then `wrangler d1 migrations apply sente --remote`.
