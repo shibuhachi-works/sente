@@ -1,0 +1,93 @@
+# Name check: fails when a word from a private list shows up in the code, a file path, a commit message,
+# or a PR's title or description. The list lives only in the BLOCKED_TERMS secret
+# (one word per line) and never in this repository, and the log never prints a matched word: each one is
+# masked, and paths that contain one are withheld. A missing list fails the check instead of passing it.
+# Issues and comments are not checked: anyone could post one guess per event and read the pass or fail
+# as an answer about the list. Fork PRs get no secrets, so they always fail and reveal nothing.
+# Every file is read as text (-a), so a .gitattributes "binary" entry in a PR cannot hide a file, and
+# LFS pointers and UTF-16 files fail the check because their text cannot be read here.
+# Anyone who can push to this repository can read its secrets through a workflow anyway, so the check
+# is meant for a repository where only trusted people have write access.
+name: name-check
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        with:
+          fetch-depth: 0
+      - name: Check for listed words
+        # Only the secret goes through env. The texts being checked are read from the event file inside
+        # the script, because the runner prints step env values in the log and masking is case-sensitive.
+        env:
+          BLOCKED_TERMS: ${{ secrets.BLOCKED_TERMS }}
+        run: |
+          set -euo pipefail
+          terms="$RUNNER_TEMP/terms"
+          printf '%s\n' "${BLOCKED_TERMS:-}" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' > "$terms" || true
+          if [ ! -s "$terms" ]; then
+            echo "::error::The BLOCKED_TERMS secret is missing or empty, so nothing could be checked."
+            exit 1
+          fi
+          while IFS= read -r t; do
+            echo "::add-mask::$t"
+            lo=$(printf '%s' "$t" | tr '[:upper:]' '[:lower:]'); up=$(printf '%s' "$t" | tr '[:lower:]' '[:upper:]')
+            echo "::add-mask::$lo"; echo "::add-mask::$up"
+          done < "$terms"
+          ev() { jq -r "$1 // \"\"" "$GITHUB_EVENT_PATH"; }
+          commits() { # range; fails the job when the history cannot be read
+            local out
+            if ! out=$(git log --format=%B "$1"); then
+              echo "::error::Could not read the commit messages for this event, so they were not checked."
+              exit 1
+            fi
+            text "Commit messages" "$out"
+          }
+          found=0
+          hit() { echo "::error::$1"; found=1; }
+          text() { # label, text
+            local n
+            n=$(printf '%s' "$2" | grep -o -i -F -f "$terms" | wc -l || true)
+            [ "$n" -gt 0 ] && hit "$1: $n listed word(s) found."
+            return 0
+          }
+          tree() {
+            local paths n
+            n=$(git -c core.quotePath=false ls-files | grep -c -i -F -f "$terms" || true)
+            [ "$n" -gt 0 ] && hit "$n file path(s) contain a listed word."
+            git -c core.quotePath=false grep -a -l -i -F -f "$terms" HEAD -- . | sed 's/^HEAD://' > "$RUNNER_TEMP/files" || true
+            # Files the byte scan cannot read as plain text fail the check instead of passing unseen:
+            # Git LFS pointers (the real content lives elsewhere) and UTF-16 text (marked by a byte order mark).
+            n=$(git -c core.quotePath=false grep -a -l -e '^version https://git-lfs.github.com/spec/' HEAD -- . | wc -l || true)
+            [ "$n" -gt 0 ] && hit "$n Git LFS file(s) cannot be checked. Keep text out of LFS here."
+            n=0
+            while IFS= read -r -d '' f; do
+              case "$(head -c 2 "$f" | od -An -tx1 | tr -d ' \n')" in fffe|feff) n=$((n+1));; esac
+            done < <(git ls-files -z)
+            [ "$n" -gt 0 ] && hit "$n UTF-16 file(s) cannot be checked. Save text as UTF-8."
+            while IFS= read -r p; do
+              if printf '%s' "$p" | grep -q -i -F -f "$terms"; then hit "A file whose path contains a listed word also contains one."
+              else hit "$p contains a listed word."; fi
+            done < "$RUNNER_TEMP/files"
+          }
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              text "The PR title" "$(ev .pull_request.title)"
+              text "The PR description" "$(ev .pull_request.body)"
+              commits "$(ev .pull_request.base.sha)..$(ev .pull_request.head.sha)"
+              tree ;;
+            push)
+              before=$(ev .before); after=$(ev .after)
+              if [ "$before" = "0000000000000000000000000000000000000000" ]; then commits "$after"; else commits "$before..$after"; fi
+              tree ;;
+          esac
+          if [ "$found" -eq 0 ]; then echo "No listed words found."; else exit 1; fi
