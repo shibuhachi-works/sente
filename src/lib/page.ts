@@ -71,7 +71,7 @@ dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weigh
 
 /** Strings the script needs, as a JSON block (not executed, so the page keeps script-src 'self'). */
 function scriptStrings(t: Dict): string {
-  const s = { show: t.showChanges, hide: t.hideChanges, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), merged: t.doneMerge, hold: t.doneHold, wait: t.doneWait, failed: t.failed };
+  const s = { show: t.showChanges, hide: t.hideChanges, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), merged: t.doneMerge, hold: t.doneHold, wait: t.doneWait, failed: t.failed };
   return JSON.stringify(s).replace(/</g, "\\u003c");
 }
 
@@ -184,7 +184,7 @@ diffs.set(li,d);const el=(t,c,x)=>{const n=document.createElement(t);if(c)n.clas
 for(const f of d.files){const df=el("div","df");const h=el("div","dh");h.append(el("span","",f.from?f.from+" → "+f.name:f.name),el("span","st",f.status),el("span","a","+"+f.add),el("span","d","-"+f.del));df.append(h);
 if(f.patch==null){df.append(el("p","nt",S.noPatch))}else{const pre=el("pre");for(const line of f.patch.split("\\n")){const c=line[0];pre.append(el("span",c==="+"?"ad":c==="-"?"dl":c==="@"?"hk":"",line||" "))}df.append(pre);if(f.cut)df.append(el("p","nt",S.cut))}
 box.append(df)}
-if(d.more)box.append(el("p","nt",S.more.replace("\\u0001",String(d.files.length)).replace("\\u0002",String(d.total))))};
+if(d.more)box.append(el("p","nt",d.total==null?S.moreU.replace("\\u0001",String(d.files.length)):S.more.replace("\\u0001",String(d.files.length)).replace("\\u0002",String(d.total))))};
 document.addEventListener("click",e=>{const b=e.target.closest("button[data-diff]");if(b)showDiff(b,b.closest("li"))});
 document.addEventListener("click",async e=>{const b=e.target.closest("button[data-m]");if(!b)return;const li=b.closest("li");
 if(li.dataset.busy)return;const m=b.dataset.m;if(m==="merge"&&!(await ask(b.dataset.t)))return;

@@ -208,9 +208,22 @@ export async function getPull(token: string, repo: Repo, number: number, budget?
   return gh<GhPull>(`/repos/${repo.owner}/${repo.name}/pulls/${number}`, token, {}, "token", budget);
 }
 
-/** The first 100 changed files of a PR, with their patches where GitHub gives them (one request). */
-export async function pullFiles(token: string, repo: Repo, number: number, budget?: Budget): Promise<import("./diff.ts").GhFile[]> {
-  return gh(`/repos/${repo.owner}/${repo.name}/pulls/${number}/files?per_page=100`, token, {}, "token", budget);
+/** The first 100 changed files of a PR, with their patches where GitHub gives them (one request). `more` comes
+ *  from GitHub's own paging on this answer, so it holds even when the copied file count is old or missing. */
+export async function pullFiles(token: string, repo: Repo, number: number, budget?: Budget): Promise<{ files: import("./diff.ts").GhFile[]; more: boolean }> {
+  budget?.take();
+  const path = `/repos/${repo.owner}/${repo.name}/pulls/${number}/files?per_page=100`;
+  const r = await fetch(API + path, {
+    headers: { accept: "application/vnd.github+json", "user-agent": UA, authorization: `token ${token}`, "x-github-api-version": "2022-11-28" },
+  });
+  if (!r.ok) throw new Error(`GitHub ${r.status} on ${path.split("?")[0]}`);
+  const files = await r.json();
+  return { files: Array.isArray(files) ? files : [], more: hasNextPage(r.headers.get("link")) };
+}
+
+/** Whether a GitHub Link header names a next page. */
+export function hasNextPage(link: string | null): boolean {
+  return !!link && link.split(",").some((p) => /;\s*rel="next"/.test(p));
 }
 
 const FAILED = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"]);

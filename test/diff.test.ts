@@ -35,3 +35,20 @@ test("trimDiff: says when GitHub has more files than were read", () => {
   assert.equal(d.total, 250);
   assert.ok(d.more);
 });
+
+test("trimDiff: GitHub's next page marks files left out even when the copied count is old", () => {
+  const files = Array.from({ length: 100 }, (_, i) => f(`f${i}`, "+x"));
+  const d = trimDiff(files, 80, true);
+  assert.ok(d.more);
+  assert.equal(d.total, null);
+  const e = trimDiff(files, 0, false);
+  assert.equal(e.more, false);
+  assert.equal(e.total, 100);
+});
+
+import { hasNextPage } from "../src/lib/github.ts";
+test("hasNextPage: reads rel=next from a Link header", () => {
+  assert.ok(hasNextPage('<https://api.github.com/x?page=2>; rel="next", <https://api.github.com/x?page=3>; rel="last"'));
+  assert.ok(!hasNextPage('<https://api.github.com/x?page=1>; rel="prev"'));
+  assert.ok(!hasNextPage(null));
+});

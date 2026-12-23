@@ -158,8 +158,8 @@ async function files(req: Request, env: Env, s: Session): Promise<Response> {
   if (!row.fresh) return new Response("sign in again", { status: 401 });
   try {
     const token = await installationToken(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY, row.inst);
-    const list = await pullFiles(token, { owner, name: repo }, n);
-    return Response.json(trimDiff(Array.isArray(list) ? list : [], row.cf ?? 0), { headers: { "cache-control": "no-store" } });
+    const got = await pullFiles(token, { owner, name: repo }, n);
+    return Response.json(trimDiff(got.files, row.cf ?? 0, got.more), { headers: { "cache-control": "no-store" } });
   } catch {
     return new Response("GitHub did not give the changes", { status: 502 });
   }

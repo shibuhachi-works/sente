@@ -3,12 +3,12 @@
 
 export type GhFile = { filename: string; status: string; additions: number; deletions: number; patch?: string; previous_filename?: string };
 export type DiffFile = { name: string; from?: string; status: string; add: number; del: number; patch: string | null; cut: boolean };
-export type Diff = { files: DiffFile[]; total: number; more: boolean };
+export type Diff = { files: DiffFile[]; total: number | null; more: boolean };
 
 export const PATCH_MAX = 20_000; // characters of one file's patch
 export const DIFF_MAX = 200_000; // characters of all patches together
 
-export function trimDiff(files: GhFile[], changedFiles: number): Diff {
+export function trimDiff(files: GhFile[], changedFiles: number, nextPage = false): Diff {
   let left = DIFF_MAX;
   const out = files.map((f) => {
     let patch: string | null = typeof f.patch === "string" ? f.patch : null;
@@ -28,6 +28,9 @@ export function trimDiff(files: GhFile[], changedFiles: number): Diff {
       status: String(f.status), add: Number(f.additions) || 0, del: Number(f.deletions) || 0, patch, cut,
     };
   });
-  const total = Math.max(changedFiles || 0, out.length);
-  return { files: out, total, more: total > out.length };
+  // The copied count can be old or missing, so GitHub's own paging also says when files were left out.
+  // total is null when files were left out but the copied count can't say how many.
+  const more = nextPage || (changedFiles || 0) > out.length;
+  const total = (changedFiles || 0) > out.length ? changedFiles : more ? null : out.length;
+  return { files: out, total, more };
 }
