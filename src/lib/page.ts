@@ -24,7 +24,7 @@ button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid var(-
 .badge{flex:none;width:88px;height:88px;border-radius:50%;background:var(--card);color:var(--navy);display:grid;place-content:center;border:4px solid rgba(255,255,255,.85);text-align:center;line-height:1}
 .badge b{font-size:34px;font-weight:900;display:block}.badge small{font-size:11px;font-weight:700}
 .head h1{margin:0;font-size:clamp(24px,4.4vw,32px);line-height:1.2;font-weight:900}.head p{margin:4px 0 0;opacity:.85;font-size:14px}
-.links{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;font-size:14px}.links a{color:#fff;opacity:.9}
+.links{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;font-size:14px}.links a{color:var(--navy);font-weight:700}.head .links a{color:#fff;opacity:.9;font-weight:400}
 .sec{margin-top:18px;background:var(--card);border:1px solid var(--line);border-radius:22px;padding:18px 20px}
 .sec.ready{border:2px solid var(--ok)}.sec.fix{border-inline-start:6px solid var(--red)}
 h2{font-size:19px;margin:0 0 6px;font-weight:900;display:flex;gap:8px;align-items:center}
@@ -106,7 +106,7 @@ export function homeBody(lang: Lang, d: HomeData): string {
   const t = DICT[lang];
   const titles: Record<Group, string> = { ready: t.groupReady, fix: t.groupFix, waiting: t.groupWaiting };
   const prCount = d.groups.ready.length + d.groups.fix.length + d.groups.waiting.length;
-  const head = `<header class="head"><div class="badge"><b>${d.groups.ready.length}</b><small>${esc(t.readyBadge)}</small></div>` +
+  const head = `<header class="head"><div class="badge"><b id="readyn">${d.groups.ready.length}</b><small>${esc(t.readyBadge)}</small></div>` +
     `<div><h1>${esc(t.today)}</h1><p>${esc(t.summary(d.login, prCount, d.cards.length))}</p>` +
     `<p class="links">${langLinks(lang)}<a href="/auth/logout">${esc(t.signOut)}</a></p></div></header>`;
   const groups = (["ready", "fix", "waiting"] as Group[]).filter((g) => d.groups[g].length)
@@ -130,7 +130,8 @@ const dlg=document.getElementById("cf");
 const ask=t=>new Promise(res=>{document.getElementById("cfq").textContent=S.ask.replace("\\u0000",t);
 const y=document.getElementById("cfy"),n=document.getElementById("cfn");const done=v=>{y.onclick=n.onclick=dlg.onclose=null;if(dlg.open)dlg.close();res(v)};
 y.onclick=()=>done(true);n.onclick=()=>done(false);dlg.onclose=()=>done(false);dlg.showModal();y.focus()});
-const count=()=>document.querySelectorAll("section").forEach(s=>{const n=s.querySelector("h2 .n");if(n)n.textContent=s.querySelectorAll("li").length});
+const count=()=>{document.querySelectorAll("section").forEach(s=>{const n=s.querySelector("h2 .n");if(n)n.textContent=s.querySelectorAll("li").length});
+const r=document.getElementById("readyn");if(r)r.textContent=document.querySelectorAll("section.ready li").length};
 document.addEventListener("click",async e=>{const b=e.target.closest("button[data-m]");if(!b)return;const li=b.closest("li");
 if(li.dataset.busy)return;const m=b.dataset.m;if(m==="merge"&&!(await ask(b.dataset.t)))return;
 li.dataset.busy="1";const bs=li.querySelectorAll("button[data-m]");bs.forEach(x=>x.disabled=true);

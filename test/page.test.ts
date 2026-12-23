@@ -51,3 +51,8 @@ test("layout and landing: language on the page and a switch to the other one", (
   assert.ok(page.includes("GitHub でサインイン"));
   assert.ok(page.includes('href="/lang?to=en"'));
 });
+
+test("homeBody: the header badge can be updated by the script", () => {
+  const out = homeBody("en", { login: "me", groups: groupRows([row({})]), cards: [] });
+  assert.ok(out.includes('<b id="readyn">1</b>'));
+});
