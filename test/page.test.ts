@@ -1,3 +1,4 @@
+import { LABELS } from "../src/lib/labels.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DICT, pickLang } from "../src/lib/i18n.ts";
@@ -85,7 +86,7 @@ test("homeBody: filter bar with kind chips, search, PR/issue and repo choices", 
   assert.ok(out.includes('role="search"'));
   assert.ok(out.includes('data-ff="" aria-pressed="true"'));
   assert.ok(out.includes('id="fq"') && out.includes('id="fpr"') && out.includes('id="frepo"'));
-  assert.ok(/<li data-k="[^"]+" data-f="(ready|fix|waiting)" data-pr="1" data-repo="[^"]+" data-s="[^"]+">/.test(out));
+  assert.ok(/<li data-k="[^"]+" data-f="(ready|fix|waiting)" data-m="todo" data-pr="1" data-repo="[^"]+" data-s="[^"]+">/.test(out));
 });
 
 test("homeBody: search text is escaped and lower-cased", () => {
@@ -98,4 +99,14 @@ test("homeBody: search text is escaped and lower-cased", () => {
 test("homeBody: no filter bar when there are no cards", () => {
   const out = homeBody("en", { login: "me", uid: 1, groups: groupRows([]), cards: [] });
   assert.ok(!out.includes('role="search"'));
+});
+
+test("homeBody: held and waiting cards are drawn with their sorting, and the ready badge counts only unsorted", () => {
+  const groups = groupRows([row({ number: 1 }), row({ number: 2, labels: JSON.stringify([LABELS.hold]) })]);
+  const out = homeBody("ja", { login: "me", uid: 1, groups, cards: [] });
+  assert.ok(out.includes('data-m="hold"'));
+  assert.ok(out.includes('data-seg="todo" aria-pressed="true"'));
+  assert.ok(out.includes('data-seg="hold" aria-pressed="false">保留 <span>1</span>'));
+  assert.ok(out.includes('<b id="readyn">1</b>'));
+  assert.ok(out.includes('data-m="todo">未処理に戻す'));
 });
