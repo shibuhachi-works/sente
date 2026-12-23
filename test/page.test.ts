@@ -2,7 +2,7 @@ import { LABELS } from "../src/lib/labels.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DICT, pickLang } from "../src/lib/i18n.ts";
-import { facts, groupRows, type PrRow } from "../src/lib/prlist.ts";
+import { facts, groupRows, modeOf, type PrRow } from "../src/lib/prlist.ts";
 import { homeBody, landing, layout } from "../src/lib/page.ts";
 
 const row = (o: Partial<PrRow>): PrRow => ({
@@ -86,7 +86,7 @@ test("homeBody: filter bar with kind chips, search, PR/issue and repo choices", 
   assert.ok(out.includes('role="search"'));
   assert.ok(out.includes('data-ff="" aria-pressed="true"'));
   assert.ok(out.includes('id="fq"') && out.includes('id="fpr"') && out.includes('id="frepo"'));
-  assert.ok(/<li data-k="[^"]+" data-f="(ready|fix|waiting)" data-m="todo" data-pr="1" data-repo="[^"]+" data-u="0" data-y="0" data-s="[^"]+">/.test(out));
+  assert.ok(/<li data-k="[^"]+" data-f="(ready|fix|waiting)" data-m="todo" data-w="(judge|work)" data-pr="1" data-repo="[^"]+" data-u="0" data-y="0" data-s="[^"]+">/.test(out));
 });
 
 test("homeBody: search text is escaped and lower-cased", () => {
@@ -145,4 +145,25 @@ test("homeBody: the repository filter keeps owners apart", () => {
   assert.ok(out.includes('<option value="alice/app">alice/app</option>'));
   assert.ok(out.includes('<option value="bob/app">bob/app</option>'));
   assert.ok(out.includes('data-repo="alice/app"') && out.includes('data-repo="bob/app"'));
+});
+
+test("modeOf: decisions and PRs ready to merge are for deciding, the rest is work", () => {
+  assert.equal(modeOf(false, ["decision-needed"]), "judge");
+  assert.equal(modeOf(true, ["decision-needed"], "fix"), "judge");
+  assert.equal(modeOf(true, [], "ready"), "judge");
+  assert.equal(modeOf(true, ["merge-ready"], "waiting"), "judge");
+  assert.equal(modeOf(true, ["merge-ready"], "fix"), "work");
+  assert.equal(modeOf(true, [], "waiting"), "work");
+  assert.equal(modeOf(true, [], "fix"), "work");
+  assert.equal(modeOf(false, ["human-task"]), "work");
+  assert.equal(modeOf(false, []), "work");
+});
+
+test("homeBody: two tabs split the cards, counting only the ones not sorted yet", () => {
+  const card = { host: "github", owner: "o", repo: "r", number: 5, is_pr: 0, title: "t", url: "https://github.com/o/r/issues/5", labels: "[]", kind: "issue" };
+  const groups = groupRows([row({ number: 1 }), row({ number: 2, checks: "fail" }), row({ number: 3, labels: JSON.stringify([LABELS.hold]) })]);
+  const out = homeBody("ja", { login: "me", uid: 1, groups, cards: [card] });
+  assert.ok(out.includes('data-mode="judge" aria-pressed="true">確認・判断 <span>1</span>'));
+  assert.ok(out.includes('data-mode="work" aria-pressed="false">作業 <span>2</span>'));
+  assert.ok(!homeBody("ja", { login: "me", uid: 1, groups: groupRows([]), cards: [] }).includes("data-mode="));
 });

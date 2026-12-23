@@ -1,5 +1,6 @@
 // The PR list: which group a PR is in, and the order within it. Pure functions, so they can be tested alone.
 
+import { kindOf } from "./cards.ts";
 import { DICT, type Dict } from "./i18n.ts";
 
 export type PrRow = {
@@ -20,6 +21,19 @@ export function groupOf(r: PrRow): Group {
   if (r.merge_state === "dirty" || r.checks === "fail" || r.review === "findings") return "fix";
   if (r.merge_state === "clean" && (r.checks === "pass" || r.checks === "none") && (r.review === "ok" || r.review === "none")) return "ready";
   return "waiting";
+}
+
+/** judge: only needs looking at and deciding. work: needs hands on it. */
+export type Mode = "judge" | "work";
+
+/** Which tab a card goes in, from its labels and, for a PR, its group. A decision is always a judge card. A PR is
+ *  one too when it can be merged now, or is labelled merge-ready and nothing on it needs fixing. The rest is work:
+ *  PRs to fix or still to review, human tasks and other issues. */
+export function modeOf(isPr: boolean, labels: readonly string[], group?: Group): Mode {
+  const kind = kindOf(isPr, labels);
+  if (kind === "decision") return "judge";
+  if (isPr && (group === "ready" || (group !== "fix" && kind === "merge"))) return "judge";
+  return "work";
 }
 
 /** Groups in display order. Ready PRs go smallest change first (quick to check, less likely to conflict with
