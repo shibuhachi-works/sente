@@ -5,7 +5,9 @@ import { type Access, addLabels, branchGuarded, mergeRole, getPull, mergePull, p
 import { safeUrl, toCard } from "./lib/cards.ts";
 import { GITHUB, isHost } from "./lib/hosts.ts";
 import { LABELS, labelChanges, markOf, type Mark } from "./lib/labels.ts";
-import { facts, type Group, groupOf, groupRows, type PrRow } from "./lib/prlist.ts";
+import { groupOf, groupRows, type PrRow } from "./lib/prlist.ts";
+import { isLang, pickLang, type Lang } from "./lib/i18n.ts";
+import { APP_JS, type CardRow, homeBody, landing, layout, signInAgain } from "./lib/page.ts";
 
 export interface Env {
   DB: D1Database;
@@ -50,17 +52,11 @@ export function meteredDB(db: D1Database, b: Budget): D1Database {
 }
 const CSP = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const cookie = (req: Request, name: string) => (req.headers.get("cookie") || "").split(/;\s*/).find((c) => c.startsWith(name + "="))?.slice(name.length + 1) ?? null;
 const setCookie = (name: string, value: string, maxAge: number) => `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
-const html = (body: string, extra: Record<string, string> = {}) =>
-  new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>sente</title>` +
-    `<body style="font-family:system-ui;max-width:40rem;margin:2rem auto;padding:0 1rem">${body}` +
-    // AGPL-3.0 section 13: users interacting over a network get a way to the source.
-    `<p style="margin-top:3rem;font-size:.8rem"><a href="${SOURCE_URL}">Source</a> (AGPL-3.0)</p></body></html>`,
-    { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": CSP, ...extra } });
-
-type CardRow = { host: string; owner: string; repo: string; number: number; is_pr: number; title: string; url: string; labels: string; kind: string };
+const html = (lang: Lang, body: string, extra: Record<string, string> = {}) =>
+  new Response(layout(lang, body, SOURCE_URL), { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": CSP, ...extra } });
+const langOf = (req: Request): Lang => pickLang(cookie(req, "sente_lang"), req.headers.get("accept-language"));
 
 async function cardsOf(env: Env, uid: number): Promise<CardRow[]> {
   // Only cards from installations whose repo access was checked at a recent login.
@@ -86,53 +82,15 @@ async function prRows(env: Env, uid: number): Promise<PrRow[]> {
   return r.results;
 }
 
-const GROUP_TITLE: Record<Group, string> = { ready: "Ready to merge", fix: "Needs fixes", waiting: "Waiting for review or checks" };
-
-const SORT_BUTTONS = ` <button data-m="hold">Hold</button> <button data-m="wait">Wait</button>`;
-
-function prItem(r: PrRow, group: Group): string {
-  const u = safeUrl(r.host, r.url);
-  const title = u ? `<a href="${esc(u)}">${esc(r.title)}</a>` : esc(r.title);
-  // Merge only where GitHub lets this person write, and only for a PR in the ready group. The button carries the
-  // commit it was shown for; the server refuses if the PR has moved on since.
-  const merge = group === "ready" && r.can_merge && r.head_sha
-    ? ` <button data-m="merge" data-sha="${esc(r.head_sha)}" data-t="${esc(`${r.repo} #${r.number}`)}">Merge</button>` : "";
-  return `<li data-k="${esc(`${r.host}:${r.owner}/${r.repo}#${r.number}`)}"><small>${esc(r.repo)} #${r.number}</small> ${title}` +
-    `<br><small>${facts(r).map(esc).join(" · ")}</small><br>${merge}${SORT_BUTTONS}</li>`;
-}
-
-async function home(env: Env, s: Session | null): Promise<Response> {
-  if (!s) return html(`<h1>sente</h1><p>A command room for solo developers working with AI crews.</p><p><a href="/auth/login">Sign in with GitHub</a></p>`);
-  if (await needsSignIn(env, s.uid)) {
-    return html(`<h1>sente</h1><p>Please <a href="/auth/login">sign in again</a> so sente can check which repos you can still see.</p>`);
-  }
+async function home(env: Env, s: Session | null, lang: Lang): Promise<Response> {
+  if (!s) return html(lang, landing(lang));
+  if (await needsSignIn(env, s.uid)) return html(lang, signInAgain(lang));
   const todo = (labels: string) => markOf(JSON.parse(labels)) === "todo";
-  // Pull requests first, one per line, grouped by what they need; then the other cards.
+  // Pull requests first, grouped by what they need; then the other cards.
   const groups = groupRows((await prRows(env, s.uid)).filter((r) => todo(r.labels)));
-  const prs = (["ready", "fix", "waiting"] as Group[]).filter((g) => groups[g].length)
-    .map((g) => `<h2>${GROUP_TITLE[g]} (${groups[g].length})</h2><ul>${groups[g].map((r) => prItem(r, g)).join("")}</ul>`).join("");
-  const rest = (await cardsOf(env, s.uid)).filter((c) => !c.is_pr && todo(c.labels));
-  const li = rest.map((c) => {
-    const u = safeUrl(c.host, c.url);
-    return `<li data-k="${esc(`${c.host}:${c.owner}/${c.repo}#${c.number}`)}"><b>${esc(c.kind)}</b> ${u ? `<a href="${esc(u)}">${esc(c.title)}</a>` : esc(c.title)} <small>${esc(c.repo)} #${c.number}</small>` +
-      SORT_BUTTONS + `</li>`;
-  }).join("");
-  const n = groups.ready.length + groups.fix.length + groups.waiting.length;
-  return html(`<h1>Today</h1><p>${esc(s.login)} · ${n} pull requests · ${rest.length} other cards · <a href="/auth/logout">Sign out</a></p>` +
-    `${prs || "<p>No open pull requests.</p>"}<h2>Issues and decisions (${rest.length})</h2><ul>${li}</ul><script src="/app.js"></script>`);
+  const cards = (await cardsOf(env, s.uid)).filter((c) => !c.is_pr && todo(c.labels));
+  return html(lang, homeBody(lang, { login: s.login, groups, cards }));
 }
-
-// Buttons call /api/mark; the custom header plus SameSite cookies keep other sites from posting.
-// While one card is being updated, all of its buttons stay disabled, so two sorts never race.
-const APP_JS = `document.addEventListener("click",async e=>{const b=e.target.closest("button[data-m]");if(!b)return;const li=b.closest("li");
-if(li.dataset.busy)return;const m=b.dataset.m;
-if(m==="merge"&&!confirm("Merge "+b.dataset.t+" on GitHub?"))return;
-li.dataset.busy="1";const bs=li.querySelectorAll("button[data-m]");bs.forEach(x=>x.disabled=true);
-let ok=false,why="";try{const r=m==="merge"
-?await fetch("/api/merge",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,sha:b.dataset.sha})})
-:await fetch("/api/mark",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,mark:m})});
-ok=r.ok;if(!ok)why=await r.text()}catch(_){}
-if(ok)li.remove();else{delete li.dataset.busy;bs.forEach(x=>x.disabled=false);alert(why||"Could not update GitHub")}});`;
 
 // host:owner/repo#number
 const KEY_RE = /^([a-z]+):([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)#([0-9]+)$/;
@@ -491,7 +449,14 @@ export default {
     const url = new URL(req.url);
     const s = await readSession(env.SESSION_SECRET, cookie(req, "sente"));
 
-    if (req.method === "GET" && url.pathname === "/") return home(env, s);
+    if (req.method === "GET" && url.pathname === "/") return home(env, s, langOf(req));
+    if (req.method === "GET" && url.pathname === "/lang") {
+      // A saved language choice only; anything else keeps the current one.
+      const to = url.searchParams.get("to");
+      const h: Record<string, string> = { location: "/" };
+      if (isLang(to)) h["set-cookie"] = setCookie("sente_lang", to, 365 * 86_400);
+      return new Response(null, { status: 302, headers: h });
+    }
     if (req.method === "GET" && url.pathname === "/app.js") return new Response(APP_JS, { headers: { "content-type": "text/javascript" } });
     if (req.method === "GET" && url.pathname === "/health") return Response.json({ ok: true });
 

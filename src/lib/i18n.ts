@@ -1,0 +1,93 @@
+// Words on the page, in each language sente speaks. Add a language by adding a dictionary with every key.
+
+export type Lang = "en" | "ja";
+export const LANGS: readonly Lang[] = ["en", "ja"];
+export const LANG_NAME: Record<Lang, string> = { en: "English", ja: "日本語" };
+
+const en = {
+  tagline: "A command room for solo developers working with AI crews.",
+  signIn: "Sign in with GitHub",
+  signInAgain: "Please sign in again so sente can check which repos you can still see.",
+  signInAgainLink: "Sign in again",
+  signOut: "Sign out",
+  source: "Source",
+  today: "Today",
+  readyBadge: "to merge",
+  summary: (login: string, prs: number, cards: number) => `${login} · ${prs} pull requests · ${cards} other cards`,
+  groupReady: "Ready to merge",
+  groupFix: "Needs fixes",
+  groupWaiting: "Waiting for review or checks",
+  others: "Issues and decisions",
+  noPrs: "No open pull requests.",
+  noCards: "Nothing else to sort.",
+  merge: "Merge",
+  hold: "Hold",
+  wait: "Wait",
+  cancel: "Cancel",
+  confirmMerge: (what: string) => `Merge ${what} on GitHub?`,
+  confirmMergeNote: "This cannot be undone from sente.",
+  doneMerge: "Merged",
+  doneHold: "Put on hold",
+  doneWait: "Marked as waiting",
+  failed: "Could not update GitHub",
+  kind: { decision: "Decision", human: "Your task", merge: "Merge", review: "Review", issue: "Issue" } as Record<string, string>,
+  stateUnreadable: "state could not be read",
+  stateNotRead: "state not read yet",
+  reviewOk: "review ✓", reviewFindings: "review: findings", reviewUnknown: "review: too many to read", reviewPending: "review running", reviewNone: "review –",
+  testsPass: "tests ✓", testsFail: "tests ✗", testsPending: "tests running", testsNone: "no tests",
+  conflict: "conflict", behind: "behind base", blocked: "blocked by rules",
+  size: (files: number | null, add: number | null, del: number | null) => `${files} files · +${add} −${del}`,
+};
+
+export type Dict = typeof en;
+
+const ja: Dict = {
+  tagline: "AI の仲間と開発する個人開発者のための司令室。",
+  signIn: "GitHub でサインイン",
+  signInAgain: "見られるリポを確かめ直すため、もう一度サインインしてください。",
+  signInAgainLink: "もう一度サインイン",
+  signOut: "サインアウト",
+  source: "ソースコード",
+  today: "今日",
+  readyBadge: "マージ可",
+  summary: (login, prs, cards) => `${login} · プルリク ${prs} 件 · ほかのカード ${cards} 件`,
+  groupReady: "マージできる",
+  groupFix: "直しが要る",
+  groupWaiting: "レビューやテストの待ち",
+  others: "Issue と決裁",
+  noPrs: "開いているプルリクはありません。",
+  noCards: "ほかに仕分けるものはありません。",
+  merge: "マージ",
+  hold: "保留",
+  wait: "待ち",
+  cancel: "やめる",
+  confirmMerge: (what) => `${what} を GitHub でマージしますか？`,
+  confirmMergeNote: "sente からは取り消せません。",
+  doneMerge: "マージしました",
+  doneHold: "保留にしました",
+  doneWait: "待ちにしました",
+  failed: "GitHub を更新できませんでした",
+  kind: { decision: "決裁", human: "あなたの作業", merge: "マージ", review: "レビュー", issue: "Issue" },
+  stateUnreadable: "状態を読めませんでした",
+  stateNotRead: "状態をまだ読んでいません",
+  reviewOk: "レビュー ✓", reviewFindings: "レビュー: 指摘あり", reviewUnknown: "レビュー: 多すぎて読めない", reviewPending: "レビュー中", reviewNone: "レビュー –",
+  testsPass: "テスト ✓", testsFail: "テスト ✗", testsPending: "テスト中", testsNone: "テストなし",
+  conflict: "衝突あり", behind: "土台が古い", blocked: "ルールで止まっている",
+  size: (files, add, del) => `${files} ファイル · +${add} −${del}`,
+};
+
+export const DICT: Record<Lang, Dict> = { en, ja };
+
+export function isLang(v: unknown): v is Lang {
+  return typeof v === "string" && (LANGS as readonly string[]).includes(v);
+}
+
+/** The saved choice if there is one; otherwise the first supported language the browser asks for; otherwise English. */
+export function pickLang(saved: string | null, acceptLanguage: string | null): Lang {
+  if (isLang(saved)) return saved;
+  for (const part of (acceptLanguage || "").split(",")) {
+    const code = part.trim().split(";")[0].toLowerCase().split("-")[0];
+    if (isLang(code)) return code;
+  }
+  return "en";
+}

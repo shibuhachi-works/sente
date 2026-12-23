@@ -1,5 +1,7 @@
 // The PR list: which group a PR is in, and the order within it. Pure functions, so they can be tested alone.
 
+import { DICT, type Dict } from "./i18n.ts";
+
 export type PrRow = {
   host: string; owner: string; repo: string; number: number; title: string; url: string; labels: string; created_at: string;
   can_merge: number;
@@ -31,16 +33,16 @@ export function groupRows(rows: PrRow[]): Record<Group, PrRow[]> {
   return out;
 }
 
-/** Short facts for a row, in plain words. */
-export function facts(r: PrRow): string[] {
-  if (r.merge_state === "unreadable") return ["state could not be read"];
-  if (!r.head_sha) return ["state not read yet"];
+/** Short facts for a row, in plain words, in the page's language. */
+export function facts(r: PrRow, t: Dict = DICT.en): string[] {
+  if (r.merge_state === "unreadable") return [t.stateUnreadable];
+  if (!r.head_sha) return [t.stateNotRead];
   const out: string[] = [];
-  out.push(r.review === "ok" ? "review ✓" : r.review === "findings" ? "review: findings" : r.review === "unknown" ? "review: too many to read" : r.review === "pending" ? "review running" : "review –");
-  out.push(r.checks === "pass" ? "tests ✓" : r.checks === "fail" ? "tests ✗" : r.checks === "pending" ? "tests running" : "no tests");
-  if (r.merge_state === "dirty") out.push("conflict");
-  else if (r.merge_state === "behind") out.push("behind base");
-  else if (r.merge_state === "blocked") out.push("blocked by rules");
-  out.push(`${r.changed_files} files · +${r.additions} −${r.deletions}`);
+  out.push(r.review === "ok" ? t.reviewOk : r.review === "findings" ? t.reviewFindings : r.review === "unknown" ? t.reviewUnknown : r.review === "pending" ? t.reviewPending : t.reviewNone);
+  out.push(r.checks === "pass" ? t.testsPass : r.checks === "fail" ? t.testsFail : r.checks === "pending" ? t.testsPending : t.testsNone);
+  if (r.merge_state === "dirty") out.push(t.conflict);
+  else if (r.merge_state === "behind") out.push(t.behind);
+  else if (r.merge_state === "blocked") out.push(t.blocked);
+  out.push(t.size(r.changed_files, r.additions, r.deletions));
   return out;
 }

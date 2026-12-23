@@ -1,0 +1,142 @@
+// The page itself: layout, styles and the small script. Pure functions over plain data, so they can be tested
+// and rendered to a file without a Worker. Navy and orange,
+// rounded cards, large buttons, light and dark following the system.
+
+import { DICT, type Dict, LANG_NAME, LANGS, type Lang } from "./i18n.ts";
+import { facts, type Group, type PrRow } from "./prlist.ts";
+import { safeUrl } from "./hosts.ts";
+
+export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+export type CardRow = { host: string; owner: string; repo: string; number: number; is_pr: number; title: string; url: string; labels: string; kind: string };
+
+const CSS = `:root{color-scheme:light dark;--bg:light-dark(#eef3f8,#0b1520);--card:light-dark(#fff,#13263a);--ink:light-dark(#163049,#e4edf6);
+--mut:light-dark(#6b7f93,#94a8bc);--line:light-dark(#d6e1ec,#24405c);--navy:light-dark(#163e64,#2b5d8f);--org:light-dark(#e8743b,#f08a55);
+--sky:light-dark(#dcebf8,#1c3b5a);--skyink:light-dark(#1f5582,#bcd9f2);--cream:light-dark(#fdf0dc,#3d2f1a);--creamink:light-dark(#9a5b12,#f2c98c);
+--grey:light-dark(#edf0f3,#1e2b38);--greyink:light-dark(#5f6f7f,#a9b6c3);--ok:light-dark(#2f7d4f,#6fcf97);--okbg:light-dark(#e7f5ec,#12301f);
+--red:light-dark(#c62828,#ff7a7a);--redbg:light-dark(#fdecec,#3a1717)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic",system-ui,sans-serif;padding-bottom:88px}
+a{color:inherit}button{font:inherit;color:inherit;cursor:pointer;transition:transform .08s,filter .12s}button:active{transform:scale(.96);filter:brightness(.9)}
+button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid var(--org);outline-offset:2px}
+.wrap{max-width:860px;margin:0 auto;padding:16px}
+.head{background:var(--navy);color:#fff;border-radius:22px;padding:20px 22px;display:flex;gap:18px;align-items:center}
+.badge{flex:none;width:88px;height:88px;border-radius:50%;background:var(--card);color:var(--navy);display:grid;place-content:center;border:4px solid rgba(255,255,255,.85);text-align:center;line-height:1}
+.badge b{font-size:34px;font-weight:900;display:block}.badge small{font-size:11px;font-weight:700}
+.head h1{margin:0;font-size:clamp(24px,4.4vw,32px);line-height:1.2;font-weight:900}.head p{margin:4px 0 0;opacity:.85;font-size:14px}
+.links{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;font-size:14px}.links a{color:var(--navy);font-weight:700}.head .links a{color:#fff;opacity:.9;font-weight:400}
+.sec{margin-top:18px;background:var(--card);border:1px solid var(--line);border-radius:22px;padding:18px 20px}
+.sec.ready{border:2px solid var(--ok)}.sec.fix{border-inline-start:6px solid var(--red)}
+h2{font-size:19px;margin:0 0 6px;font-weight:900;display:flex;gap:8px;align-items:center}
+h2 .n{font-size:13px;font-weight:900;padding:1px 10px;border-radius:999px;background:var(--grey);color:var(--greyink)}
+.ready h2 .n{background:var(--okbg);color:var(--ok)}.fix h2 .n{background:var(--redbg);color:var(--red)}
+ul{list-style:none;margin:0;padding:0}
+li{padding:12px 0;border-top:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center}
+li:first-child{border-top:0}
+.rt{font-weight:700;text-decoration:none;overflow-wrap:anywhere}a.rt:hover{text-decoration:underline}
+.rr{font-size:13px;color:var(--mut);font-weight:700}.rf{grid-column:1;color:var(--mut);font-size:13px}
+.tag{font-size:12px;font-weight:900;color:var(--org);margin-inline-end:6px}
+.acts{grid-column:2;grid-row:1/span 3;display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:240px}
+.acts button{min-height:44px;border:0;border-radius:12px;padding:0 14px;font-weight:900;font-size:14px}
+.b-merge{background:var(--org);color:#fff;min-width:96px}.b-hold{background:var(--cream);color:var(--creamink)}.b-wait{background:var(--grey);color:var(--greyink)}
+.empty{color:var(--mut);margin:6px 0 0}
+.foot{margin-top:28px;font-size:13px;color:var(--mut)}
+.toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);max-width:calc(100% - 24px);padding:12px 18px;border-radius:14px;background:var(--navy);color:#fff;font-weight:700;box-shadow:0 6px 24px rgba(0,0,0,.25)}
+.toast.bad{background:var(--red)}.toast:empty{display:none}
+dialog{border:0;border-radius:22px;padding:22px;background:var(--card);color:var(--ink);max-width:min(420px,calc(100% - 32px));box-shadow:0 12px 40px rgba(0,0,0,.3)}
+dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weight:700}dialog small{color:var(--mut)}
+.dacts{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}.dacts button{min-height:48px;border-radius:14px;padding:0 18px;font-weight:900;border:2px solid var(--line);background:var(--card)}
+.dacts .b-merge{border-color:var(--org);background:var(--org);color:#fff}
+.land{text-align:center;padding:40px 20px}.land h1{font-size:40px;margin:0;font-weight:900;color:var(--navy)}
+.cta{display:inline-flex;align-items:center;min-height:52px;margin-top:18px;padding:0 24px;border-radius:14px;background:var(--org);color:#fff;font-weight:900;text-decoration:none;font-size:17px}
+@media (max-width:560px){li{grid-template-columns:1fr}.acts{grid-column:1;grid-row:auto;justify-content:flex-start;max-width:none}.head{padding:16px}.badge{width:72px;height:72px}.badge b{font-size:28px}}`;
+
+/** Strings the script needs, as a JSON block (not executed, so the page keeps script-src 'self'). */
+function scriptStrings(t: Dict): string {
+  const s = { cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), merged: t.doneMerge, hold: t.doneHold, wait: t.doneWait, failed: t.failed };
+  return JSON.stringify(s).replace(/</g, "\\u003c");
+}
+
+function langLinks(lang: Lang): string {
+  return LANGS.filter((l) => l !== lang).map((l) => `<a href="/lang?to=${l}" lang="${l}">${esc(LANG_NAME[l])}</a>`).join("");
+}
+
+/** The whole document around a body. */
+export function layout(lang: Lang, body: string, sourceUrl: string): string {
+  const t = DICT[lang];
+  return `<!doctype html><html lang="${lang}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+    `<title>sente</title><style>${CSS}</style><body><div class="wrap">${body}` +
+    // AGPL-3.0 section 13: users interacting over a network get a way to the source.
+    `<p class="foot"><a href="${esc(sourceUrl)}">${esc(t.source)}</a> (AGPL-3.0)</p></div></body></html>`;
+}
+
+export function landing(lang: Lang): string {
+  const t = DICT[lang];
+  return `<div class="land"><h1>sente</h1><p>${esc(t.tagline)}</p><a class="cta" href="/auth/login">${esc(t.signIn)}</a>` +
+    `<p class="links" style="justify-content:center">${langLinks(lang)}</p></div>`;
+}
+
+export function signInAgain(lang: Lang): string {
+  const t = DICT[lang];
+  return `<div class="land"><h1>sente</h1><p>${esc(t.signInAgain)}</p><a class="cta" href="/auth/login">${esc(t.signInAgainLink)}</a></div>`;
+}
+
+const sortButtons = (t: Dict) => `<button class="b-hold" data-m="hold">${esc(t.hold)}</button><button class="b-wait" data-m="wait">${esc(t.wait)}</button>`;
+const keyOf = (r: { host: string; owner: string; repo: string; number: number }) => `${r.host}:${r.owner}/${r.repo}#${r.number}`;
+const link = (host: string, url: string, title: string) => { const u = safeUrl(host, url); return u ? `<a class="rt" href="${esc(u)}">${esc(title)}</a>` : `<span class="rt">${esc(title)}</span>`; };
+
+function prItem(r: PrRow, group: Group, t: Dict): string {
+  // Merge only where GitHub lets this person write, and only for a PR in the ready group. The button carries the
+  // commit it was shown for; the server refuses if the PR has moved on since.
+  const merge = group === "ready" && r.can_merge && r.head_sha
+    ? `<button class="b-merge" data-m="merge" data-sha="${esc(r.head_sha)}" data-t="${esc(`${r.repo} #${r.number}`)}">${esc(t.merge)}</button>` : "";
+  return `<li data-k="${esc(keyOf(r))}"><span class="rr">${esc(r.repo)} #${r.number}</span>${link(r.host, r.url, r.title)}` +
+    `<span class="rf">${facts(r, t).map(esc).join(" · ")}</span><span class="acts">${merge}${sortButtons(t)}</span></li>`;
+}
+
+function cardItem(c: CardRow, t: Dict): string {
+  return `<li data-k="${esc(keyOf(c))}"><span class="rr"><span class="tag">${esc(t.kind[c.kind] ?? c.kind)}</span>${esc(c.repo)} #${c.number}</span>` +
+    `${link(c.host, c.url, c.title)}<span class="acts">${sortButtons(t)}</span></li>`;
+}
+
+export type HomeData = { login: string; groups: Record<Group, PrRow[]>; cards: CardRow[] };
+
+/** The signed-in page: ready PRs first and largest, then the PRs that need something, then the other cards. */
+export function homeBody(lang: Lang, d: HomeData): string {
+  const t = DICT[lang];
+  const titles: Record<Group, string> = { ready: t.groupReady, fix: t.groupFix, waiting: t.groupWaiting };
+  const prCount = d.groups.ready.length + d.groups.fix.length + d.groups.waiting.length;
+  const head = `<header class="head"><div class="badge"><b id="readyn">${d.groups.ready.length}</b><small>${esc(t.readyBadge)}</small></div>` +
+    `<div><h1>${esc(t.today)}</h1><p>${esc(t.summary(d.login, prCount, d.cards.length))}</p>` +
+    `<p class="links">${langLinks(lang)}<a href="/auth/logout">${esc(t.signOut)}</a></p></div></header>`;
+  const groups = (["ready", "fix", "waiting"] as Group[]).filter((g) => d.groups[g].length)
+    .map((g) => `<section class="sec ${g}"><h2>${esc(titles[g])} <span class="n">${d.groups[g].length}</span></h2>` +
+      `<ul>${d.groups[g].map((r) => prItem(r, g, t)).join("")}</ul></section>`).join("");
+  const prs = groups || `<section class="sec"><p class="empty">${esc(t.noPrs)}</p></section>`;
+  const cards = `<section class="sec"><h2>${esc(t.others)} <span class="n">${d.cards.length}</span></h2>` +
+    (d.cards.length ? `<ul>${d.cards.map((c) => cardItem(c, t)).join("")}</ul>` : `<p class="empty">${esc(t.noCards)}</p>`) + `</section>`;
+  const dialog = `<dialog id="cf"><p id="cfq"></p><small>${esc(t.confirmMergeNote)}</small><div class="dacts">` +
+    `<button id="cfn">${esc(t.cancel)}</button><button id="cfy" class="b-merge">${esc(t.merge)}</button></div></dialog>`;
+  return head + prs + cards + dialog + `<div class="toast" id="toast" role="status" aria-live="polite"></div>` +
+    `<script type="application/json" id="strings">${scriptStrings(t)}</script><script src="/app.js"></script>`;
+}
+
+// Buttons call /api/mark and /api/merge; the custom header plus SameSite cookies keep other sites from posting.
+// While one card is being updated, all of its buttons stay disabled, so two sorts never race. A merge asks first
+// in a dialog on the page; results show in a short notice at the bottom.
+export const APP_JS = `(()=>{const S=JSON.parse(document.getElementById("strings").textContent);const toast=document.getElementById("toast");let tt;
+const say=(m,bad)=>{toast.textContent=m;toast.classList.toggle("bad",!!bad);clearTimeout(tt);tt=setTimeout(()=>{toast.textContent=""},bad?6000:3000)};
+const dlg=document.getElementById("cf");
+const ask=t=>new Promise(res=>{document.getElementById("cfq").textContent=S.ask.replace("\\u0000",t);
+const y=document.getElementById("cfy"),n=document.getElementById("cfn");const done=v=>{y.onclick=n.onclick=dlg.onclose=null;if(dlg.open)dlg.close();res(v)};
+y.onclick=()=>done(true);n.onclick=()=>done(false);dlg.onclose=()=>done(false);dlg.showModal();y.focus()});
+const count=()=>{document.querySelectorAll("section").forEach(s=>{const n=s.querySelector("h2 .n");if(n)n.textContent=s.querySelectorAll("li").length});
+const r=document.getElementById("readyn");if(r)r.textContent=document.querySelectorAll("section.ready li").length};
+document.addEventListener("click",async e=>{const b=e.target.closest("button[data-m]");if(!b)return;const li=b.closest("li");
+if(li.dataset.busy)return;const m=b.dataset.m;if(m==="merge"&&!(await ask(b.dataset.t)))return;
+li.dataset.busy="1";const bs=li.querySelectorAll("button[data-m]");bs.forEach(x=>x.disabled=true);
+let ok=false,why="";try{const r=m==="merge"
+?await fetch("/api/merge",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,sha:b.dataset.sha})})
+:await fetch("/api/mark",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,mark:m})});
+ok=r.ok;if(!ok)why=await r.text()}catch(_){}
+if(ok){li.remove();count();say(S[m==="merge"?"merged":m])}else{delete li.dataset.busy;bs.forEach(x=>x.disabled=false);say(why||S.failed,true)}})})();`;
