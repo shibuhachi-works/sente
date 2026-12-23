@@ -32,7 +32,7 @@ test("homeBody: merge only on ready PRs this person may merge; text is escaped",
     row({ number: 2, can_merge: 0 }),
     row({ number: 3, checks: "fail" }),
   ]);
-  const out = homeBody("en", { login: "me", groups, cards: [] });
+  const out = homeBody("en", { login: "me", uid: 1, groups, cards: [] });
   assert.equal((out.match(/data-m="merge"/g) || []).length, 1);
   assert.ok(out.includes("&lt;b&gt;ready&lt;/b&gt;"));
   assert.ok(!out.includes("<b>ready</b>"));
@@ -40,7 +40,7 @@ test("homeBody: merge only on ready PRs this person may merge; text is escaped",
 });
 
 test("homeBody: the strings block cannot close the script tag", () => {
-  const out = homeBody("en", { login: "</script><x>", groups: groupRows([]), cards: [] });
+  const out = homeBody("en", { login: "</script><x>", uid: 1, groups: groupRows([]), cards: [] });
   const block = out.slice(out.indexOf('id="strings">'), out.indexOf("</script>", out.indexOf('id="strings">')));
   assert.ok(!block.includes("<"));
 });
@@ -53,6 +53,23 @@ test("layout and landing: language on the page and a switch to the other one", (
 });
 
 test("homeBody: the header badge can be updated by the script", () => {
-  const out = homeBody("en", { login: "me", groups: groupRows([row({})]), cards: [] });
+  const out = homeBody("en", { login: "me", uid: 1, groups: groupRows([row({})]), cards: [] });
   assert.ok(out.includes('<b id="readyn">1</b>'));
+});
+
+test("homeBody: account menu holds the picture, name, other language and sign-out", () => {
+  const out = homeBody("ja", { login: "me", uid: 42, groups: groupRows([]), cards: [] });
+  assert.ok(out.includes('<details class="acct">'));
+  assert.ok(out.includes("https://avatars.githubusercontent.com/u/42?s=80"));
+  assert.ok(out.includes('href="/lang?to=en"'));
+  assert.ok(out.includes('aria-current="true">日本語') || out.includes('aria-current="true"'));
+  assert.ok(out.includes('href="/auth/logout"'));
+  assert.ok(!out.includes("me · "), "the name is in the menu, not the summary line");
+});
+
+test("homeBody: links that leave sente open in a new tab", () => {
+  const out = homeBody("en", { login: "me", uid: 1, groups: groupRows([row({})]), cards: [] });
+  const ext = out.match(/<a [^>]*href="https:[^"]*"[^>]*>/g) || [];
+  assert.ok(ext.length >= 2);
+  for (const a of ext) assert.ok(a.includes('target="_blank"') && a.includes('rel="noopener noreferrer"'), a);
 });

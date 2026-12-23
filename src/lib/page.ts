@@ -49,7 +49,17 @@ dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weigh
 .dacts .b-merge{border-color:var(--org);background:var(--org);color:#fff}
 .land{text-align:center;padding:40px 20px}.land h1{font-size:40px;margin:0;font-weight:900;color:var(--navy)}
 .cta{display:inline-flex;align-items:center;min-height:52px;margin-top:18px;padding:0 24px;border-radius:14px;background:var(--org);color:#fff;font-weight:900;text-decoration:none;font-size:17px}
-@media (max-width:560px){li{grid-template-columns:1fr}.acts{grid-column:1;grid-row:auto;justify-content:flex-start;max-width:none}.head{padding:16px}.badge{width:72px;height:72px}.badge b{font-size:28px}}`;
+.hmain{flex:1;min-width:0}
+.acct{position:relative;align-self:flex-start}.acct summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;padding:4px 10px 4px 4px;border-radius:999px;background:rgba(255,255,255,.12)}
+.acct summary::-webkit-details-marker{display:none}.acct summary:focus-visible{outline:2px solid var(--org);outline-offset:2px}
+.acct img,.acct .ph{width:36px;height:36px;border-radius:50%;display:block}.acct .ph{background:var(--org);color:#fff;font-weight:900;display:grid;place-items:center}
+.acct .who{font-size:14px;font-weight:700;max-width:12em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acct .menu{position:absolute;right:0;top:calc(100% + 8px);z-index:10;min-width:220px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;padding:12px;box-shadow:0 8px 24px rgba(0,0,0,.18);display:flex;flex-direction:column;gap:4px}
+.acct .menu a{color:var(--navy);font-weight:700;padding:8px 10px;border-radius:10px;text-decoration:none}.acct .menu a:hover{background:var(--line)}
+.acct .as{margin:0 0 6px;padding:0 10px 8px;border-bottom:1px solid var(--line);font-size:13px;opacity:.8;display:flex;flex-direction:column}.acct .as b{font-size:15px;opacity:1}
+.acct .ml{margin:6px 10px 0;font-size:12px;opacity:.7}.acct .langs{display:flex;gap:4px;flex-wrap:wrap;padding:0 4px}.acct .langs .cur{padding:8px 10px;font-weight:700;border-radius:10px;background:var(--line)}
+.acct .out{border-top:1px solid var(--line);border-radius:0 0 10px 10px;margin-top:6px;color:var(--bad,#c0392b)!important}
+@media (max-width:560px){.acct .who{display:none}li{grid-template-columns:1fr}.acts{grid-column:1;grid-row:auto;justify-content:flex-start;max-width:none}.head{padding:16px}.badge{width:72px;height:72px}.badge b{font-size:28px}}`;
 
 /** Strings the script needs, as a JSON block (not executed, so the page keeps script-src 'self'). */
 function scriptStrings(t: Dict): string {
@@ -61,13 +71,32 @@ function langLinks(lang: Lang): string {
   return LANGS.filter((l) => l !== lang).map((l) => `<a href="/lang?to=${l}" lang="${l}">${esc(LANG_NAME[l])}</a>`).join("");
 }
 
+/** Links that leave sente open in a new tab, without telling the new page where it came from. */
+const EXT = `target="_blank" rel="noopener noreferrer"`;
+
+/** The account menu at the top right: picture and name, and inside it the language and signing out. A plain
+ *  <details>, so it opens without the script; the script only closes it on a click elsewhere or Escape. */
+function accountMenu(lang: Lang, login: string, uid: number): string {
+  const t = DICT[lang];
+  const pic = Number.isSafeInteger(uid) && uid > 0 ? `https://avatars.githubusercontent.com/u/${uid}?s=80` : "";
+  const img = pic ? `<img src="${pic}" alt="" width="36" height="36">` : `<span class="ph">${esc(login.slice(0, 1).toUpperCase())}</span>`;
+  const langs = LANGS.map((l) => l === lang
+    ? `<span class="cur" lang="${l}" aria-current="true">${esc(LANG_NAME[l])}</span>`
+    : `<a href="/lang?to=${l}" lang="${l}">${esc(LANG_NAME[l])}</a>`).join("");
+  return `<details class="acct"><summary aria-label="${esc(t.account)}">${img}<span class="who">${esc(login)}</span></summary>` +
+    `<div class="menu"><p class="as">${esc(t.signedInAs)}<b>${esc(login)}</b></p>` +
+    `<a href="https://github.com/${encodeURIComponent(login)}" ${EXT}>${esc(t.githubProfile)}</a>` +
+    `<p class="ml">${esc(t.language)}</p><div class="langs">${langs}</div>` +
+    `<a class="out" href="/auth/logout">${esc(t.signOut)}</a></div></details>`;
+}
+
 /** The whole document around a body. */
 export function layout(lang: Lang, body: string, sourceUrl: string): string {
   const t = DICT[lang];
   return `<!doctype html><html lang="${lang}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
     `<title>sente</title><style>${CSS}</style><body><div class="wrap">${body}` +
     // AGPL-3.0 section 13: users interacting over a network get a way to the source.
-    `<p class="foot"><a href="${esc(sourceUrl)}">${esc(t.source)}</a> (AGPL-3.0)</p></div></body></html>`;
+    `<p class="foot"><a href="${esc(sourceUrl)}" ${EXT}>${esc(t.source)}</a> (AGPL-3.0)</p></div></body></html>`;
 }
 
 export function landing(lang: Lang): string {
@@ -83,7 +112,7 @@ export function signInAgain(lang: Lang): string {
 
 const sortButtons = (t: Dict) => `<button class="b-hold" data-m="hold">${esc(t.hold)}</button><button class="b-wait" data-m="wait">${esc(t.wait)}</button>`;
 const keyOf = (r: { host: string; owner: string; repo: string; number: number }) => `${r.host}:${r.owner}/${r.repo}#${r.number}`;
-const link = (host: string, url: string, title: string) => { const u = safeUrl(host, url); return u ? `<a class="rt" href="${esc(u)}">${esc(title)}</a>` : `<span class="rt">${esc(title)}</span>`; };
+const link = (host: string, url: string, title: string) => { const u = safeUrl(host, url); return u ? `<a class="rt" href="${esc(u)}" ${EXT}>${esc(title)}</a>` : `<span class="rt">${esc(title)}</span>`; };
 
 function prItem(r: PrRow, group: Group, t: Dict): string {
   // Merge only where GitHub lets this person write, and only for a PR in the ready group. The button carries the
@@ -99,7 +128,7 @@ function cardItem(c: CardRow, t: Dict): string {
     `${link(c.host, c.url, c.title)}<span class="acts">${sortButtons(t)}</span></li>`;
 }
 
-export type HomeData = { login: string; groups: Record<Group, PrRow[]>; cards: CardRow[] };
+export type HomeData = { login: string; uid: number; groups: Record<Group, PrRow[]>; cards: CardRow[] };
 
 /** The signed-in page: ready PRs first and largest, then the PRs that need something, then the other cards. */
 export function homeBody(lang: Lang, d: HomeData): string {
@@ -107,8 +136,7 @@ export function homeBody(lang: Lang, d: HomeData): string {
   const titles: Record<Group, string> = { ready: t.groupReady, fix: t.groupFix, waiting: t.groupWaiting };
   const prCount = d.groups.ready.length + d.groups.fix.length + d.groups.waiting.length;
   const head = `<header class="head"><div class="badge"><b id="readyn">${d.groups.ready.length}</b><small>${esc(t.readyBadge)}</small></div>` +
-    `<div><h1>${esc(t.today)}</h1><p>${esc(t.summary(d.login, prCount, d.cards.length))}</p>` +
-    `<p class="links">${langLinks(lang)}<a href="/auth/logout">${esc(t.signOut)}</a></p></div></header>`;
+    `<div class="hmain"><h1>${esc(t.today)}</h1><p>${esc(t.summary(prCount, d.cards.length))}</p></div>${accountMenu(lang, d.login, d.uid)}</header>`;
   const groups = (["ready", "fix", "waiting"] as Group[]).filter((g) => d.groups[g].length)
     .map((g) => `<section class="sec ${g}"><h2>${esc(titles[g])} <span class="n">${d.groups[g].length}</span></h2>` +
       `<ul>${d.groups[g].map((r) => prItem(r, g, t)).join("")}</ul></section>`).join("");
@@ -132,6 +160,9 @@ const y=document.getElementById("cfy"),n=document.getElementById("cfn");const do
 y.onclick=()=>done(true);n.onclick=()=>done(false);dlg.onclose=()=>done(false);dlg.showModal();y.focus()});
 const count=()=>{document.querySelectorAll("section").forEach(s=>{const n=s.querySelector("h2 .n");if(n)n.textContent=s.querySelectorAll("li").length});
 const r=document.getElementById("readyn");if(r)r.textContent=document.querySelectorAll("section.ready li").length};
+const acct=document.querySelector("details.acct");
+document.addEventListener("click",e=>{if(acct&&acct.open&&!acct.contains(e.target))acct.open=false});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&acct&&acct.open){acct.open=false;acct.querySelector("summary").focus()}});
 document.addEventListener("click",async e=>{const b=e.target.closest("button[data-m]");if(!b)return;const li=b.closest("li");
 if(li.dataset.busy)return;const m=b.dataset.m;if(m==="merge"&&!(await ask(b.dataset.t)))return;
 li.dataset.busy="1";const bs=li.querySelectorAll("button[data-m]");bs.forEach(x=>x.disabled=true);

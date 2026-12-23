@@ -53,7 +53,7 @@ export function meteredDB(db: D1Database, b: Budget): D1Database {
     },
   });
 }
-const CSP = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const CSP = "default-src 'none'; script-src 'self'; img-src https://avatars.githubusercontent.com; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 const cookie = (req: Request, name: string) => (req.headers.get("cookie") || "").split(/;\s*/).find((c) => c.startsWith(name + "="))?.slice(name.length + 1) ?? null;
 const setCookie = (name: string, value: string, maxAge: number) => `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
@@ -92,7 +92,7 @@ async function home(env: Env, s: Session | null, lang: Lang): Promise<Response> 
   // Pull requests first, grouped by what they need; then the other cards.
   const groups = groupRows((await prRows(env, s.uid)).filter((r) => todo(r.labels)));
   const cards = (await cardsOf(env, s.uid)).filter((c) => !c.is_pr && todo(c.labels));
-  return html(lang, homeBody(lang, { login: s.login, groups, cards }));
+  return html(lang, homeBody(lang, { login: s.login, uid: s.uid, groups, cards }));
 }
 
 // host:owner/repo#number
