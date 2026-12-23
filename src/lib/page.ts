@@ -6,10 +6,11 @@ import { markOf, type Mark } from "./labels.ts";
 import { DICT, type Dict, LANG_NAME, LANGS, type Lang } from "./i18n.ts";
 import { facts, type Group, type Mode, modeOf, type PrRow } from "./prlist.ts";
 import { safeUrl } from "./hosts.ts";
+import { reasons, type Score, scoreOf } from "./score.ts";
 
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-export type CardRow = { host: string; owner: string; repo: string; number: number; is_pr: number; title: string; url: string; labels: string; kind: string; can_close?: number; assignees?: string | null };
+export type CardRow = { host: string; owner: string; repo: string; number: number; is_pr: number; title: string; url: string; labels: string; kind: string; can_close?: number; created_at?: string; assignees?: string | null };
 
 const CSS = `:root{color-scheme:light dark;--bg:light-dark(#eef3f8,#0b1520);--card:light-dark(#fff,#13263a);--ink:light-dark(#163049,#e4edf6);
 --mut:light-dark(#6b7f93,#94a8bc);--line:light-dark(#d6e1ec,#24405c);--navy:light-dark(#163e64,#2b5d8f);--org:light-dark(#e8743b,#f08a55);
@@ -60,7 +61,7 @@ dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weigh
 .acct .as{margin:0 0 6px;padding:0 10px 8px;border-bottom:1px solid var(--line);font-size:13px;opacity:.8;display:flex;flex-direction:column}.acct .as b{font-size:15px;opacity:1}
 .acct .ml{margin:6px 10px 0;font-size:12px;opacity:.7}.acct .langs{display:flex;gap:4px;flex-wrap:wrap;padding:0 4px}.acct .langs .cur{padding:8px 10px;font-weight:700;border-radius:10px;background:var(--line)}
 .acct .out{border-top:1px solid var(--line);border-radius:0 0 10px 10px;margin-top:6px;color:var(--bad,#c0392b)!important}
-.b-diff{background:transparent;border-color:var(--line);color:var(--navy)}
+.b-diff{background:transparent;color:var(--skyink)}
 .diff{grid-column:1/-1;margin-top:6px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;max-height:70vh;overflow:auto;border:1px solid var(--line);border-radius:12px}
 .diff .df{border-top:1px solid var(--line)}.diff .df:first-child{border-top:0}
 .diff .dh{position:sticky;top:0;background:var(--card);padding:6px 10px;font-weight:700;display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
@@ -81,13 +82,19 @@ dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weigh
 .seg[aria-pressed=true]{background:var(--navy);color:#fff}
 li[data-m=hold] .b-hold,li[data-m=wait] .b-wait,li[data-m=todo] .b-todo{display:none}
 .tag.tu,.tag.ty{color:#fff;padding:1px 8px;border-radius:8px}.tag.tu{background:var(--org)}.tag.ty{background:var(--navy)}
-.b-done{border-color:var(--navy);color:var(--navy)}.b-skip{color:var(--mut)}
+.b-done{background:var(--sky);color:var(--skyink)}.b-skip{background:var(--grey);color:var(--greyink)}
 .toast button{margin-inline-start:12px;border:0;background:transparent;color:inherit;font-weight:900;text-decoration:underline;min-height:32px}
+.view{margin-top:14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}.view .segs{margin:0}.view #left{color:var(--mut);font-weight:700}
+.why{display:none}.one .why{display:flex;flex-wrap:wrap;gap:6px;grid-column:1/-1}.why span{background:var(--sky);color:var(--skyink);padding:2px 10px;border-radius:8px;font-size:13px;font-weight:700}
+.one li[data-k]{grid-template-columns:minmax(0,1fr);gap:8px;border-top:0}.one .rt{font-size:clamp(20px,3.4vw,25px);line-height:1.4}
+.one li[data-k] .acts{grid-column:1;grid-row:auto;max-width:none;justify-content:flex-start;margin-top:6px}.one .acts button{min-height:52px;flex:1 1 auto}
+.up{margin-top:14px}.up[hidden]{display:none}.later{width:100%;min-height:52px;border-radius:14px;border:2px solid var(--line);background:var(--card);font-weight:900}
+.up h2{margin:18px 0 6px;font-size:16px}.up li{display:block;padding:0}.up li button{width:100%;min-height:48px;border:0;background:transparent;text-align:start;padding:8px 2px;overflow-wrap:anywhere}.up li small{display:block;color:var(--mut)}
 @media (max-width:560px){.acct .who{display:none}li{grid-template-columns:1fr}.acts{grid-column:1;grid-row:auto;justify-content:flex-start;max-width:none}.head{padding:16px}.badge{width:72px;height:72px}.badge b{font-size:28px}}`;
 
 /** Strings the script needs, as a JSON block (not executed, so the page keeps script-src 'self'). */
 function scriptStrings(t: Dict): string {
-  const s = { show: t.showChanges, hide: t.hideChanges, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), askDone: t.confirmClose("\u0000"), askSkip: t.confirmSkip("\u0000"), closeDone: t.closeDone, closeSkip: t.closeSkip, closedDone: t.closedDone, closedSkip: t.closedSkip, closeNote: t.confirmCloseNote, merged: t.doneMerge, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed };
+  const s = { show: t.showChanges, hide: t.hideChanges, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), askDone: t.confirmClose("\u0000"), askSkip: t.confirmSkip("\u0000"), closeDone: t.closeDone, closeSkip: t.closeSkip, closedDone: t.closedDone, closedSkip: t.closedSkip, closeNote: t.confirmCloseNote, merged: t.doneMerge, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed, left: t.left("\u0001"), noMatch: t.noMatch, allDone: t.allDone };
   return JSON.stringify(s).replace(/</g, "\\u003c");
 }
 
@@ -182,36 +189,41 @@ function findText(repo: string, number: number, title: string, labels: string): 
   return `${repo} #${number} ${title} ${ls.join(" ")}`.toLowerCase();
 }
 
-function prItem(r: PrRow, group: Group, t: Dict, u: Turn = { urgent: false, mine: false }): string {
+/** The reasons a card comes early; shown only when cards are gone through one by one. */
+const why = (s: Score, t: Dict) => { const w = reasons(s, t); return w.length ? `<span class="why">${w.map((x) => `<span>${esc(x)}</span>`).join("")}</span>` : ""; };
+
+function prItem(r: PrRow, group: Group, t: Dict, u: Turn, now: number): string {
+  const sc = scoreOf({ isPr: true, labels: labelsOf(r.labels), group, ...u, lines: (r.additions ?? 0) + (r.deletions ?? 0), createdAt: r.created_at, now });
   // Merge only where GitHub lets this person write, and only for a PR in the ready group. The button carries the
   // commit it was shown for; the server refuses if the PR has moved on since.
   const merge = group === "ready" && r.can_merge && r.head_sha
     ? `<button class="b-merge" data-m="merge" data-sha="${esc(r.head_sha)}" data-t="${esc(`${r.repo} #${r.number}`)}">${esc(t.merge)}</button>` : "";
-  return `<li data-k="${esc(keyOf(r))}" data-f="${group}" data-m="${markFrom(r.labels)}" data-w="${modeOf(true, labelsOf(r.labels), group)}" data-pr="1" data-repo="${esc(`${r.owner}/${r.repo}`)}"${turnData(u)} data-s="${esc(findText(r.repo, r.number, r.title, r.labels))}">` +
+  return `<li data-k="${esc(keyOf(r))}" data-f="${group}" data-m="${markFrom(r.labels)}" data-w="${modeOf(true, labelsOf(r.labels), group)}" data-pr="1" data-repo="${esc(`${r.owner}/${r.repo}`)}"${turnData(u)} data-p="${sc.points}" data-s="${esc(findText(r.repo, r.number, r.title, r.labels))}">` +
     `<span class="rr">${turnTags(u, t)}${esc(r.repo)} #${r.number}</span>${link(r.host, r.url, r.title)}` +
-    `<span class="rf">${facts(r, t).map(esc).join(" · ")}</span><span class="acts">${merge}<button class="b-diff" data-diff aria-expanded="false">${esc(t.showChanges)}</button>${sortButtons(t)}</span>` +
+    `<span class="rf">${facts(r, t).map(esc).join(" · ")}</span>${why(sc, t)}<span class="acts">${merge}<button class="b-diff" data-diff aria-expanded="false">${esc(t.showChanges)}</button>${sortButtons(t)}</span>` +
     `<div class="diff" hidden></div></li>`;
 }
 
-function cardItem(c: CardRow, t: Dict, u: Turn = { urgent: false, mine: false }): string {
-  return `<li data-k="${esc(keyOf(c))}" data-f="other" data-m="${markFrom(c.labels)}" data-w="${modeOf(!!c.is_pr, labelsOf(c.labels))}" data-pr="${c.is_pr ? 1 : 0}" data-repo="${esc(`${c.owner}/${c.repo}`)}"${turnData(u)} data-s="${esc(findText(c.repo, c.number, c.title, c.labels))}"><span class="rr">${turnTags(u, t)}<span class="tag">${esc(t.kind[c.kind] ?? c.kind)}</span>${esc(c.repo)} #${c.number}</span>` +
-    `${link(c.host, c.url, c.title)}<span class="acts">${closeButtons(c, t)}${sortButtons(t)}</span></li>`;
+function cardItem(c: CardRow, t: Dict, u: Turn, now: number): string {
+  const sc = scoreOf({ isPr: !!c.is_pr, labels: labelsOf(c.labels), ...u, createdAt: c.created_at, now });
+  return `<li data-k="${esc(keyOf(c))}" data-f="other" data-m="${markFrom(c.labels)}" data-w="${modeOf(!!c.is_pr, labelsOf(c.labels))}" data-pr="${c.is_pr ? 1 : 0}" data-repo="${esc(`${c.owner}/${c.repo}`)}"${turnData(u)} data-p="${sc.points}" data-s="${esc(findText(c.repo, c.number, c.title, c.labels))}"><span class="rr">${turnTags(u, t)}<span class="tag">${esc(t.kind[c.kind] ?? c.kind)}</span>${esc(c.repo)} #${c.number}</span>` +
+    `${link(c.host, c.url, c.title)}${why(sc, t)}<span class="acts">${closeButtons(c, t)}${sortButtons(t)}</span></li>`;
 }
 
-export type HomeData = { login: string; uid: number; urgent?: string[]; groups: Record<Group, PrRow[]>; cards: CardRow[] };
+export type HomeData = { login: string; uid: number; urgent?: string[]; now?: number; groups: Record<Group, PrRow[]>; cards: CardRow[] };
 
 /** The signed-in page: ready PRs first and largest, then the PRs that need something, then the other cards. */
 export function homeBody(lang: Lang, d: HomeData): string {
   const t = DICT[lang];
   const titles: Record<Group, string> = { ready: t.groupReady, fix: t.groupFix, waiting: t.groupWaiting };
-  const urg = d.urgent ?? [];
+  const urg = d.urgent ?? [], now = d.now ?? Date.now();
   const tu = (x: { labels: string; assignees?: string | null; reviewers?: string | null }) => turnOf(x, d.login, urg);
   const prCount = d.groups.ready.length + d.groups.fix.length + d.groups.waiting.length;
   const head = `<header class="head"><div class="badge"><b id="readyn">${d.groups.ready.filter((r) => markFrom(r.labels) === "todo").length}</b><small>${esc(t.readyBadge)}</small></div>` +
     `<div class="hmain"><h1>${esc(t.today)}</h1><p>${esc(t.summary(prCount, d.cards.length))}</p></div>${accountMenu(lang, d.login, d.uid)}</header>`;
   const groups = (["ready", "fix", "waiting"] as Group[]).filter((g) => d.groups[g].length)
     .map((g) => `<section class="sec ${g}"><h2>${esc(titles[g])} <span class="n">${d.groups[g].length}</span></h2>` +
-      `<ul>${turnFirst(d.groups[g], tu).map((r) => prItem(r, g, t, tu(r))).join("")}</ul></section>`).join("");
+      `<ul>${turnFirst(d.groups[g], tu).map((r) => prItem(r, g, t, tu(r), now)).join("")}</ul></section>`).join("");
   const repos = [...new Set([...d.groups.ready, ...d.groups.fix, ...d.groups.waiting, ...d.cards].map((x) => `${x.owner}/${x.repo}`))].sort();
   const chip = (f: string, label: string, n: number) => `<button type="button" class="chip" data-ff="${f}" aria-pressed="${f === ""}">${esc(label)} <span>${n}</span></button>`;
   const total = prCount + d.cards.length;
@@ -235,13 +247,17 @@ export function homeBody(lang: Lang, d: HomeData): string {
     `<div class="frow"><input type="search" id="fq" placeholder="${esc(t.searchPlaceholder)}" aria-label="${esc(t.searchPlaceholder)}">` +
     `<select id="fpr" aria-label="${esc(t.filterPrIssue)}"><option value="">${esc(t.bothPrIssue)}</option><option value="1">${esc(t.onlyPr)}</option><option value="0">${esc(t.onlyIssue)}</option></select>` +
     `<select id="frepo" aria-label="${esc(t.filterRepo)}"><option value="">${esc(t.allRepos)}</option>${repos.map((r) => `<option value="${esc(r)}">${esc(r)}</option>`).join("")}</select></div>` +
-    `<p class="nomatch" id="nomatch" hidden>${esc(t.noMatch)}</p></div>` : "";
+    `<p class="nomatch" id="nomatch" hidden>${esc(t.noMatch)}</p></div>` +
+    `<div class="view"><div class="segs" role="group" aria-label="${esc(t.viewMode)}"><button type="button" class="seg" data-view="one" aria-pressed="true">${esc(t.viewOne)}</button>` +
+    `<button type="button" class="seg" data-view="list" aria-pressed="false">${esc(t.viewList)}</button></div><span id="left"></span></div>` : "";
+  // Under the one card: put it off, and the cards that come after it. The script fills the list.
+  const up = total ? `<div class="up" id="up" hidden><button type="button" class="later" id="later">${esc(t.later)}</button><div id="upbox"><h2>${esc(t.upNext)}</h2><ul id="upl"></ul></div></div>` : "";
   const prs = groups || `<section class="sec"><p class="empty">${esc(t.noPrs)}</p></section>`;
   const cards = `<section class="sec"><h2>${esc(t.others)} <span class="n">${d.cards.length}</span></h2>` +
-    (d.cards.length ? `<ul>${turnFirst(d.cards, tu).map((c) => cardItem(c, t, tu(c))).join("")}</ul>` : `<p class="empty">${esc(t.noCards)}</p>`) + `</section>`;
+    (d.cards.length ? `<ul>${turnFirst(d.cards, tu).map((c) => cardItem(c, t, tu(c), now)).join("")}</ul>` : `<p class="empty">${esc(t.noCards)}</p>`) + `</section>`;
   const dialog = `<dialog id="cf"><p id="cfq"></p><small id="cfnote">${esc(t.confirmMergeNote)}</small><div class="dacts">` +
     `<button id="cfn">${esc(t.cancel)}</button><button id="cfy" class="b-merge">${esc(t.merge)}</button></div></dialog>`;
-  return head + filters + prs + cards + dialog + `<div class="toast" id="toast" role="status" aria-live="polite"></div>` +
+  return head + filters + prs + cards + up + dialog + `<div class="toast" id="toast" role="status" aria-live="polite"></div>` +
     `<script type="application/json" id="strings">${scriptStrings(t)}</script><script src="/app.js"></script>`;
 }
 
@@ -257,14 +273,27 @@ const ask=(q,yes,note)=>new Promise(res=>{document.getElementById("cfq").textCon
 const y=document.getElementById("cfy"),n=document.getElementById("cfn");const done=v=>{y.onclick=n.onclick=dlg.onclose=null;if(dlg.open)dlg.close();res(v)};
 y.onclick=()=>done(true);n.onclick=()=>done(false);dlg.onclose=()=>done(false);dlg.showModal();y.focus()});
 let ff="",sg="todo",md="judge";try{if(localStorage.getItem("sente.mode")==="work")md="work"}catch(_){}
+let vw="one",pin="";try{if(localStorage.getItem("sente.view")==="list")vw="list"}catch(_){}
+const putOff=new Set(); // cards put off with Later, in that order; they come after the rest until the page is reloaded
 const fq=document.getElementById("fq"),fpr=document.getElementById("fpr"),frepo=document.getElementById("frepo");
-const apply=()=>{const q=(fq&&fq.value||"").trim().toLowerCase(),pr=fpr?fpr.value:"",rp=frepo?frepo.value:"";let any=0;const per={judge:0,work:0};
+const apply=()=>{const q=(fq&&fq.value||"").trim().toLowerCase(),pr=fpr?fpr.value:"",rp=frepo?frepo.value:"";const hits=[];const per={judge:0,work:0};
 document.querySelectorAll("li[data-k]").forEach(li=>{const hit=li.dataset.m===sg&&(!pr||li.dataset.pr===pr)&&(!rp||li.dataset.repo===rp)&&(!q||(li.dataset.s||"").includes(q));if(hit)per[li.dataset.w]++;
-const ok=hit&&li.dataset.w===md&&(!ff||(ff==="urgent"?li.dataset.u==="1":ff==="mine"?li.dataset.y==="1":li.dataset.f===ff));li.hidden=!ok;if(ok)any++});
-document.querySelectorAll("section.sec").forEach(s=>{const all=s.querySelectorAll("li[data-k]").length,vis=s.querySelectorAll("li[data-k]:not([hidden])").length;const n=s.querySelector("h2 .n");if(n)n.textContent=vis;s.hidden=all>0&&vis===0});
+const ok=hit&&li.dataset.w===md&&(!ff||(ff==="urgent"?li.dataset.u==="1":ff==="mine"?li.dataset.y==="1":li.dataset.f===ff));li.hidden=!ok;if(ok)hits.push(li)});
+const any=hits.length;
+// One by one: only the first card to do is shown. Held and waiting cards, and search results, are always a list.
+const one=vw==="one"&&sg==="todo"&&!q&&any>0;let seq=[];
+if(one){const put=[...putOff],rank=li=>li.dataset.k===pin?-1:put.indexOf(li.dataset.k)+1;
+seq=hits.sort((a,b)=>rank(a)-rank(b)||b.dataset.p-a.dataset.p);seq.forEach((li,i)=>{li.hidden=i>0})}
+document.body.classList.toggle("one",one);
+const left=document.getElementById("left");if(left)left.textContent=sg==="todo"&&any?S.left.replace("\\u0001",String(any)):"";
+const up=document.getElementById("up");if(up){up.hidden=!one||any<2;const ul=document.getElementById("upl");ul.textContent="";
+seq.slice(1,6).forEach(li=>{const x=document.createElement("li"),b=document.createElement("button"),s=document.createElement("small");b.type="button";b.dataset.go=li.dataset.k;
+b.textContent=li.querySelector(".rt").textContent;s.textContent=li.dataset.k.replace(/^[^/]*\\//,"").replace("#"," #");b.append(s);x.append(b);ul.append(x)})}
+const inHits=new Set(hits);
+document.querySelectorAll("section.sec").forEach(s=>{const all=[...s.querySelectorAll("li[data-k]")],vis=all.filter(x=>!x.hidden).length;const n=s.querySelector("h2 .n");if(n)n.textContent=all.filter(x=>inHits.has(x)).length;s.hidden=vis===0&&(all.length>0||one)});
 // Each tab counts what the search and the two lists find in it, so a card in the other tab is not missed.
 document.querySelectorAll("[data-mode]").forEach(b=>{b.querySelector("span").textContent=per[b.dataset.mode]});
-const nm=document.getElementById("nomatch");if(nm)nm.hidden=any>0||!document.querySelector("li[data-k]")};
+const nm=document.getElementById("nomatch");if(nm){nm.hidden=any>0||!document.querySelector("li[data-k]");nm.textContent=sg==="todo"&&!ff&&!pr&&!rp&&!q?S.allDone:S.noMatch}};
 const count=()=>{const inMode='[data-w="'+md+'"]',inSeg='li[data-m="'+sg+'"]'+inMode;document.querySelectorAll(".chip[data-ff]").forEach(c=>{const f=c.dataset.ff,n=c.querySelector("span");if(n)n.textContent=document.querySelectorAll(!f?inSeg:f==="urgent"?inSeg+'[data-u="1"]':f==="mine"?inSeg+'[data-y="1"]':inSeg+'[data-f="'+f+'"]').length;
 // A kind with nothing in this tab is left out, unless it is the one chosen.
 c.hidden=!!f&&f!==ff&&n&&n.textContent==="0"});
@@ -274,6 +303,13 @@ document.addEventListener("click",e=>{const b=e.target.closest(".seg[data-seg]")
 const pick=f=>{ff=f;document.querySelectorAll(".chip[data-ff]").forEach(x=>x.setAttribute("aria-pressed",String(x.dataset.ff===f)))};
 document.addEventListener("click",e=>{const c=e.target.closest(".chip[data-ff]");if(!c)return;pick(c.dataset.ff);count()});
 // The chosen tab is remembered in this browser. The kind goes back to all, since the other tab may not have it.
+const showView=()=>document.querySelectorAll("[data-view]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.view===vw)));
+document.addEventListener("click",e=>{const b=e.target.closest("[data-view]");if(!b)return;vw=b.dataset.view;try{localStorage.setItem("sente.view",vw)}catch(_){}showView();apply()});
+// After the card changes, focus moves to the new one, so keyboard and screen reader users land on it.
+const toCard=()=>{if(!document.body.classList.contains("one"))return;const li=document.querySelector("li[data-k]:not([hidden])");if(li){li.tabIndex=-1;li.focus({preventScroll:true});if(li.getBoundingClientRect().top<0)li.scrollIntoView({block:"start"})}};
+document.addEventListener("click",e=>{const g=e.target.closest("[data-go]");
+if(g){pin=g.dataset.go;putOff.delete(pin);apply();toCard();return}
+if(e.target.closest("#later")){const li=document.querySelector("li[data-k]:not([hidden])");if(!li)return;pin="";putOff.delete(li.dataset.k);putOff.add(li.dataset.k);apply();toCard()}});
 const showMode=()=>document.querySelectorAll("[data-mode]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.mode===md)));
 document.addEventListener("click",e=>{const b=e.target.closest("[data-mode]");if(!b||b.dataset.mode===md)return;md=b.dataset.mode;try{localStorage.setItem("sente.mode",md)}catch(_){}showMode();pick("");count()});
 [fq,fpr,frepo].forEach(x=>{if(x)x.addEventListener("input",apply)});
@@ -306,9 +342,9 @@ const send=async mk=>{let ok=false,why="";try{const r=mk==="merge"
 ok=r.ok;if(!ok)why=await r.text()}catch(_){}return[ok,why]};
 lock(true);const prev=li.dataset.m;const[ok,why]=await send(m);lock(false);
 if(!ok){say(why||S.failed,true);return}
-if(m==="merge"||m==="close"){li.remove();count();say(m==="merge"?S.merged:b.dataset.r==="completed"?S.closedDone:S.closedSkip);return}
-li.dataset.m=m;count();
+if(m==="merge"||m==="close"){li.remove();count();toCard();say(m==="merge"?S.merged:b.dataset.r==="completed"?S.closedDone:S.closedSkip);return}
+li.dataset.m=m;count();toCard();
 // A sorting can be taken back once, right after: the same request with the card's earlier sorting.
-say(S[m],false,async()=>{if(li.dataset.busy)return;lock(true);const[ok2,why2]=await send(prev);lock(false);if(ok2){li.dataset.m=prev;count()}else say(why2||S.failed,true)})})
+say(S[m],false,async()=>{if(li.dataset.busy)return;lock(true);const[ok2,why2]=await send(prev);lock(false);if(ok2){li.dataset.m=prev;if(prev==="todo"){pin=li.dataset.k;putOff.delete(pin)}count();toCard()}else say(why2||S.failed,true)})})
 // The page draws every sorting; show only the chosen one (to do) and its counts from the start.
-;showMode();count()})();`;
+;showMode();showView();count()})();`;

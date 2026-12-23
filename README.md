@@ -3,7 +3,7 @@
 > Working name. *Sente* (先手) is the move in Go and shogi that takes the initiative; read as 千手 it also means "a thousand hands".
 
 A command room for solo developers who run their products with a crew of AI workers.
-Every morning it lines up the pull requests, issues and decisions across all your repositories in one order, so you can clear them from the top on your phone. Pull requests come first, one per line, grouped into ready to merge, needs fixes and waiting, each with its review, tests, conflicts and size, and a Merge button where you can write. Two tabs split the cards: Decide (decisions and PRs that can be merged) and Work (everything that needs hands on it).
+Every morning it lines up the pull requests, issues and decisions across all your repositories in one order, so you can clear them from the top on your phone. Pull requests come first, one per line, grouped into ready to merge, needs fixes and waiting, each with its review, tests, conflicts and size, and a Merge button where you can write. Two tabs split the cards: Decide (decisions and PRs that can be merged) and Work (everything that needs hands on it). Go through them one by one, most pressing first (urgent, your turn, `P0`–`P3` labels, kind, days open), or see them as a list.
 
 **Status: stage 1, under construction.** Not usable yet.
 
