@@ -89,10 +89,10 @@ async function prRows(env: Env, uid: number): Promise<PrRow[]> {
 async function home(env: Env, s: Session | null, lang: Lang): Promise<Response> {
   if (!s) return html(lang, landing(lang));
   if (await needsSignIn(env, s.uid)) return html(lang, signInAgain(lang));
-  const todo = (labels: string) => markOf(JSON.parse(labels)) === "todo";
-  // Pull requests first, grouped by what they need; then the other cards.
-  const groups = groupRows((await prRows(env, s.uid)).filter((r) => todo(r.labels)));
-  const cards = (await cardsOf(env, s.uid)).filter((c) => !c.is_pr && todo(c.labels));
+  // Pull requests first, grouped by what they need; then the other cards. Held and waiting cards come too: the
+  // page shows one sorting at a time, so they can be looked over and put back.
+  const groups = groupRows(await prRows(env, s.uid));
+  const cards = (await cardsOf(env, s.uid)).filter((c) => !c.is_pr);
   return html(lang, homeBody(lang, { login: s.login, uid: s.uid, groups, cards }));
 }
 

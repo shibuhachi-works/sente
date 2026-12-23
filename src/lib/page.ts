@@ -2,6 +2,7 @@
 // and rendered to a file without a Worker. Navy and orange,
 // rounded cards, large buttons, light and dark following the system.
 
+import { markOf, type Mark } from "./labels.ts";
 import { DICT, type Dict, LANG_NAME, LANGS, type Lang } from "./i18n.ts";
 import { facts, type Group, type PrRow } from "./prlist.ts";
 import { safeUrl } from "./hosts.ts";
@@ -72,11 +73,16 @@ dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weigh
 .chip span{color:var(--mut);font-weight:400}.chip[aria-pressed=true]{background:var(--navy);border-color:var(--navy);color:#fff}.chip[aria-pressed=true] span{color:#fff;opacity:.85}
 .frow{display:flex;flex-wrap:wrap;gap:8px}.frow input,.frow select{min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 12px;font:inherit}.frow input{flex:1 1 220px}
 .nomatch{margin:0;color:var(--mut)}li[hidden],.sec[hidden]{display:none}
+.segs{margin-top:18px;display:flex;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:5px;width:max-content;max-width:100%}
+.seg{min-height:40px;border:0;border-radius:999px;background:transparent;color:var(--mut);font-weight:700;padding:0 16px}.seg span{font-weight:400}
+.seg[aria-pressed=true]{background:var(--navy);color:#fff}
+li[data-m=hold] .b-hold,li[data-m=wait] .b-wait,li[data-m=todo] .b-todo{display:none}
+.toast button{margin-inline-start:12px;border:0;background:transparent;color:inherit;font-weight:900;text-decoration:underline;min-height:32px}
 @media (max-width:560px){.acct .who{display:none}li{grid-template-columns:1fr}.acts{grid-column:1;grid-row:auto;justify-content:flex-start;max-width:none}.head{padding:16px}.badge{width:72px;height:72px}.badge b{font-size:28px}}`;
 
 /** Strings the script needs, as a JSON block (not executed, so the page keeps script-src 'self'). */
 function scriptStrings(t: Dict): string {
-  const s = { show: t.showChanges, hide: t.hideChanges, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), merged: t.doneMerge, hold: t.doneHold, wait: t.doneWait, failed: t.failed };
+  const s = { show: t.showChanges, hide: t.hideChanges, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), merged: t.doneMerge, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed };
   return JSON.stringify(s).replace(/</g, "\\u003c");
 }
 
@@ -123,7 +129,13 @@ export function signInAgain(lang: Lang): string {
   return `<div class="land"><h1>sente</h1><p>${esc(t.signInAgain)}</p><a class="cta" href="/auth/login">${esc(t.signInAgainLink)}</a></div>`;
 }
 
-const sortButtons = (t: Dict) => `<button class="b-hold" data-m="hold">${esc(t.hold)}</button><button class="b-wait" data-m="wait">${esc(t.wait)}</button>`;
+// All three are drawn; the one matching the card's own sorting is hidden by CSS, so a card can move between them.
+const sortButtons = (t: Dict) => `<button class="b-hold" data-m="hold">${esc(t.hold)}</button><button class="b-wait" data-m="wait">${esc(t.wait)}</button>` +
+  `<button class="b-todo" data-m="todo">${esc(t.backToTodo)}</button>`;
+/** The card's sorting from its labels; anything unreadable counts as not yet sorted. */
+function markFrom(labels: string): Mark {
+  try { const v = JSON.parse(labels); return Array.isArray(v) ? markOf(v.map(String)) : "todo"; } catch { return "todo"; }
+}
 const keyOf = (r: { host: string; owner: string; repo: string; number: number }) => `${r.host}:${r.owner}/${r.repo}#${r.number}`;
 const link = (host: string, url: string, title: string) => { const u = safeUrl(host, url); return u ? `<a class="rt" href="${esc(u)}" ${EXT}>${esc(title)}</a>` : `<span class="rt">${esc(title)}</span>`; };
 
@@ -139,14 +151,14 @@ function prItem(r: PrRow, group: Group, t: Dict): string {
   // commit it was shown for; the server refuses if the PR has moved on since.
   const merge = group === "ready" && r.can_merge && r.head_sha
     ? `<button class="b-merge" data-m="merge" data-sha="${esc(r.head_sha)}" data-t="${esc(`${r.repo} #${r.number}`)}">${esc(t.merge)}</button>` : "";
-  return `<li data-k="${esc(keyOf(r))}" data-f="${group}" data-pr="1" data-repo="${esc(`${r.owner}/${r.repo}`)}" data-s="${esc(findText(r.repo, r.number, r.title, r.labels))}">` +
+  return `<li data-k="${esc(keyOf(r))}" data-f="${group}" data-m="${markFrom(r.labels)}" data-pr="1" data-repo="${esc(`${r.owner}/${r.repo}`)}" data-s="${esc(findText(r.repo, r.number, r.title, r.labels))}">` +
     `<span class="rr">${esc(r.repo)} #${r.number}</span>${link(r.host, r.url, r.title)}` +
     `<span class="rf">${facts(r, t).map(esc).join(" · ")}</span><span class="acts">${merge}<button class="b-diff" data-diff aria-expanded="false">${esc(t.showChanges)}</button>${sortButtons(t)}</span>` +
     `<div class="diff" hidden></div></li>`;
 }
 
 function cardItem(c: CardRow, t: Dict): string {
-  return `<li data-k="${esc(keyOf(c))}" data-f="other" data-pr="${c.is_pr ? 1 : 0}" data-repo="${esc(`${c.owner}/${c.repo}`)}" data-s="${esc(findText(c.repo, c.number, c.title, c.labels))}"><span class="rr"><span class="tag">${esc(t.kind[c.kind] ?? c.kind)}</span>${esc(c.repo)} #${c.number}</span>` +
+  return `<li data-k="${esc(keyOf(c))}" data-f="other" data-m="${markFrom(c.labels)}" data-pr="${c.is_pr ? 1 : 0}" data-repo="${esc(`${c.owner}/${c.repo}`)}" data-s="${esc(findText(c.repo, c.number, c.title, c.labels))}"><span class="rr"><span class="tag">${esc(t.kind[c.kind] ?? c.kind)}</span>${esc(c.repo)} #${c.number}</span>` +
     `${link(c.host, c.url, c.title)}<span class="acts">${sortButtons(t)}</span></li>`;
 }
 
@@ -157,7 +169,7 @@ export function homeBody(lang: Lang, d: HomeData): string {
   const t = DICT[lang];
   const titles: Record<Group, string> = { ready: t.groupReady, fix: t.groupFix, waiting: t.groupWaiting };
   const prCount = d.groups.ready.length + d.groups.fix.length + d.groups.waiting.length;
-  const head = `<header class="head"><div class="badge"><b id="readyn">${d.groups.ready.length}</b><small>${esc(t.readyBadge)}</small></div>` +
+  const head = `<header class="head"><div class="badge"><b id="readyn">${d.groups.ready.filter((r) => markFrom(r.labels) === "todo").length}</b><small>${esc(t.readyBadge)}</small></div>` +
     `<div class="hmain"><h1>${esc(t.today)}</h1><p>${esc(t.summary(prCount, d.cards.length))}</p></div>${accountMenu(lang, d.login, d.uid)}</header>`;
   const groups = (["ready", "fix", "waiting"] as Group[]).filter((g) => d.groups[g].length)
     .map((g) => `<section class="sec ${g}"><h2>${esc(titles[g])} <span class="n">${d.groups[g].length}</span></h2>` +
@@ -165,7 +177,11 @@ export function homeBody(lang: Lang, d: HomeData): string {
   const repos = [...new Set([...d.groups.ready, ...d.groups.fix, ...d.groups.waiting, ...d.cards].map((x) => `${x.owner}/${x.repo}`))].sort();
   const chip = (f: string, label: string, n: number) => `<button type="button" class="chip" data-ff="${f}" aria-pressed="${f === ""}">${esc(label)} <span>${n}</span></button>`;
   const total = prCount + d.cards.length;
-  const filters = total ? `<div class="filters" role="search">` +
+  const all = [...d.groups.ready, ...d.groups.fix, ...d.groups.waiting, ...d.cards];
+  const nOf = (m: Mark) => all.filter((x) => markFrom(x.labels) === m).length;
+  const seg = (m: Mark, label: string) => `<button type="button" class="seg" data-seg="${m}" aria-pressed="${m === "todo"}">${esc(label)} <span>${nOf(m)}</span></button>`;
+  const segs = total ? `<div class="segs" role="group" aria-label="${esc(t.sortedView)}">${seg("todo", t.todoView)}${seg("hold", t.hold)}${seg("wait", t.wait)}</div>` : "";
+  const filters = total ? segs + `<div class="filters" role="search">` +
     `<div class="chips" role="group" aria-label="${esc(t.filterKind)}">${chip("", t.filterAll, total)}` +
     (["ready", "fix", "waiting"] as Group[]).filter((g) => d.groups[g].length).map((g) => chip(g, titles[g], d.groups[g].length)).join("") +
     (d.cards.length ? chip("other", t.others, d.cards.length) : "") + `</div>` +
@@ -186,18 +202,21 @@ export function homeBody(lang: Lang, d: HomeData): string {
 // While one card is being updated, all of its buttons stay disabled, so two sorts never race. A merge asks first
 // in a dialog on the page; results show in a short notice at the bottom.
 export const APP_JS = `(()=>{const S=JSON.parse(document.getElementById("strings").textContent);const toast=document.getElementById("toast");let tt;
-const say=(m,bad)=>{toast.textContent=m;toast.classList.toggle("bad",!!bad);clearTimeout(tt);tt=setTimeout(()=>{toast.textContent=""},bad?6000:3000)};
+const say=(m,bad,undo)=>{toast.textContent=m;toast.classList.toggle("bad",!!bad);if(undo){const u=document.createElement("button");u.type="button";u.textContent=S.undo;u.onclick=()=>{toast.textContent="";undo()};toast.append(u)}
+clearTimeout(tt);tt=setTimeout(()=>{toast.textContent=""},bad?6000:undo?8000:3000)};
 const dlg=document.getElementById("cf");
 const ask=t=>new Promise(res=>{document.getElementById("cfq").textContent=S.ask.replace("\\u0000",t);
 const y=document.getElementById("cfy"),n=document.getElementById("cfn");const done=v=>{y.onclick=n.onclick=dlg.onclose=null;if(dlg.open)dlg.close();res(v)};
 y.onclick=()=>done(true);n.onclick=()=>done(false);dlg.onclose=()=>done(false);dlg.showModal();y.focus()});
-let ff="";const fq=document.getElementById("fq"),fpr=document.getElementById("fpr"),frepo=document.getElementById("frepo");
+let ff="",sg="todo";const fq=document.getElementById("fq"),fpr=document.getElementById("fpr"),frepo=document.getElementById("frepo");
 const apply=()=>{const q=(fq&&fq.value||"").trim().toLowerCase(),pr=fpr?fpr.value:"",rp=frepo?frepo.value:"";let any=0;
-document.querySelectorAll("li[data-k]").forEach(li=>{const ok=(!ff||li.dataset.f===ff)&&(!pr||li.dataset.pr===pr)&&(!rp||li.dataset.repo===rp)&&(!q||(li.dataset.s||"").includes(q));li.hidden=!ok;if(ok)any++});
+document.querySelectorAll("li[data-k]").forEach(li=>{const ok=li.dataset.m===sg&&(!ff||li.dataset.f===ff)&&(!pr||li.dataset.pr===pr)&&(!rp||li.dataset.repo===rp)&&(!q||(li.dataset.s||"").includes(q));li.hidden=!ok;if(ok)any++});
 document.querySelectorAll("section.sec").forEach(s=>{const all=s.querySelectorAll("li[data-k]").length,vis=s.querySelectorAll("li[data-k]:not([hidden])").length;const n=s.querySelector("h2 .n");if(n)n.textContent=vis;s.hidden=all>0&&vis===0});
 const nm=document.getElementById("nomatch");if(nm)nm.hidden=any>0||!document.querySelector("li[data-k]")};
-const count=()=>{document.querySelectorAll(".chip[data-ff]").forEach(c=>{const f=c.dataset.ff,n=c.querySelector("span");if(n)n.textContent=document.querySelectorAll(f?'li[data-f="'+f+'"]':"li[data-k]").length});
-const r=document.getElementById("readyn");if(r)r.textContent=document.querySelectorAll("section.ready li").length;apply()};
+const count=()=>{const inSeg='li[data-m="'+sg+'"]';document.querySelectorAll(".chip[data-ff]").forEach(c=>{const f=c.dataset.ff,n=c.querySelector("span");if(n)n.textContent=document.querySelectorAll(f?inSeg+'[data-f="'+f+'"]':inSeg).length});
+document.querySelectorAll(".seg[data-seg]").forEach(b=>{const n=b.querySelector("span");if(n)n.textContent=document.querySelectorAll('li[data-m="'+b.dataset.seg+'"]').length});
+const r=document.getElementById("readyn");if(r)r.textContent=document.querySelectorAll('section.ready li[data-m="todo"]').length;apply()};
+document.addEventListener("click",e=>{const b=e.target.closest(".seg[data-seg]");if(!b)return;sg=b.dataset.seg;document.querySelectorAll(".seg[data-seg]").forEach(x=>x.setAttribute("aria-pressed",String(x===b)));count()});
 document.addEventListener("click",e=>{const c=e.target.closest(".chip[data-ff]");if(!c)return;ff=c.dataset.ff;document.querySelectorAll(".chip[data-ff]").forEach(x=>x.setAttribute("aria-pressed",String(x===c)));apply()});
 [fq,fpr,frepo].forEach(x=>{if(x)x.addEventListener("input",apply)});
 const acct=document.querySelector("details.acct");
@@ -219,9 +238,16 @@ if(d.more)box.append(el("p","nt",d.total==null?S.moreU.replace("\\u0001",String(
 document.addEventListener("click",e=>{const b=e.target.closest("button[data-diff]");if(b)showDiff(b,b.closest("li"))});
 document.addEventListener("click",async e=>{const b=e.target.closest("button[data-m]");if(!b)return;const li=b.closest("li");
 if(li.dataset.busy)return;const m=b.dataset.m;if(m==="merge"&&!(await ask(b.dataset.t)))return;
-li.dataset.busy="1";const bs=li.querySelectorAll("button[data-m]");bs.forEach(x=>x.disabled=true);
-let ok=false,why="";try{const r=m==="merge"
+const lock=on=>{li.querySelectorAll("button[data-m]").forEach(x=>x.disabled=on);if(on)li.dataset.busy="1";else delete li.dataset.busy};
+const send=async mk=>{let ok=false,why="";try{const r=mk==="merge"
 ?await fetch("/api/merge",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,sha:b.dataset.sha})})
-:await fetch("/api/mark",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,mark:m})});
-ok=r.ok;if(!ok)why=await r.text()}catch(_){}
-if(ok){li.remove();count();say(S[m==="merge"?"merged":m])}else{delete li.dataset.busy;bs.forEach(x=>x.disabled=false);say(why||S.failed,true)}})})();`;
+:await fetch("/api/mark",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,mark:mk})});
+ok=r.ok;if(!ok)why=await r.text()}catch(_){}return[ok,why]};
+lock(true);const prev=li.dataset.m;const[ok,why]=await send(m);lock(false);
+if(!ok){say(why||S.failed,true);return}
+if(m==="merge"){li.remove();count();say(S.merged);return}
+li.dataset.m=m;count();
+// A sorting can be taken back once, right after: the same request with the card's earlier sorting.
+say(S[m],false,async()=>{if(li.dataset.busy)return;lock(true);const[ok2,why2]=await send(prev);lock(false);if(ok2){li.dataset.m=prev;count()}else say(why2||S.failed,true)})})
+// The page draws every sorting; show only the chosen one (to do) and its counts from the start.
+;count()})();`;
