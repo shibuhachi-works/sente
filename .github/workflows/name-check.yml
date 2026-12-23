@@ -4,7 +4,10 @@
 # masked, and paths that contain one are withheld. A missing list fails the check instead of passing it.
 # Issues and comments are not checked: anyone could post one guess per event and read the pass or fail
 # as an answer about the list. Fork PRs get no secrets, so they always fail and reveal nothing.
-# Every file is read as text (-a), so a .gitattributes "binary" entry in a PR cannot hide a file.
+# Every file is read as text (-a), so a .gitattributes "binary" entry in a PR cannot hide a file, and
+# LFS pointers and UTF-16 files fail the check because their text cannot be read here.
+# Anyone who can push to this repository can read its secrets through a workflow anyway, so the check
+# is meant for a repository where only trusted people have write access.
 name: name-check
 on:
   pull_request:
@@ -62,6 +65,15 @@ jobs:
             n=$(git -c core.quotePath=false ls-files | grep -c -i -F -f "$terms" || true)
             [ "$n" -gt 0 ] && hit "$n file path(s) contain a listed word."
             git -c core.quotePath=false grep -a -l -i -F -f "$terms" HEAD -- . | sed 's/^HEAD://' > "$RUNNER_TEMP/files" || true
+            # Files the byte scan cannot read as plain text fail the check instead of passing unseen:
+            # Git LFS pointers (the real content lives elsewhere) and UTF-16 text (marked by a byte order mark).
+            n=$(git -c core.quotePath=false grep -a -l -e '^version https://git-lfs.github.com/spec/' HEAD -- . | wc -l || true)
+            [ "$n" -gt 0 ] && hit "$n Git LFS file(s) cannot be checked. Keep text out of LFS here."
+            n=0
+            while IFS= read -r -d '' f; do
+              case "$(head -c 2 "$f" | od -An -tx1 | tr -d ' \n')" in fffe|feff) n=$((n+1));; esac
+            done < <(git ls-files -z)
+            [ "$n" -gt 0 ] && hit "$n UTF-16 file(s) cannot be checked. Save text as UTF-8."
             while IFS= read -r p; do
               if printf '%s' "$p" | grep -q -i -F -f "$terms"; then hit "A file whose path contains a listed word also contains one."
               else hit "$p contains a listed word."; fi
