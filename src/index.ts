@@ -67,7 +67,7 @@ const langOf = (req: Request): Lang => pickLang(cookie(req, "sente_lang"), req.h
 async function cardsOf(env: Env, uid: number): Promise<CardRow[]> {
   // Only cards from installations whose repo access was checked at a recent login.
   const r = await env.DB.prepare(
-    "SELECT c.host, c.owner, c.repo, c.number, c.is_pr, c.title, c.url, c.labels, c.kind, c.assignees, r.can_merge AS can_close FROM cards c " +
+    "SELECT c.host, c.owner, c.repo, c.number, c.is_pr, c.title, c.url, c.labels, c.kind, c.created_at, c.assignees, r.can_merge AS can_close FROM cards c " +
     "JOIN repos r ON r.user_id = c.user_id AND r.host = c.host AND r.owner = c.owner AND r.name = c.repo " +
     "JOIN installations i ON i.user_id = r.user_id AND i.installation_id = r.installation_id " +
     `WHERE c.user_id = ? AND ${FRESH} ORDER BY c.created_at`,
