@@ -1,17 +1,16 @@
 # Name check: fails when a word from a private list shows up in the code, a file path, a commit message,
-# a PR's title or description, or an issue or comment. The list lives only in the BLOCKED_TERMS secret
+# or a PR's title or description. The list lives only in the BLOCKED_TERMS secret
 # (one word per line) and never in this repository, and the log never prints a matched word: each one is
 # masked, and paths that contain one are withheld. A missing list fails the check instead of passing it.
+# Issues and comments are not checked: anyone could post one guess per event and read the pass or fail
+# as an answer about the list. Fork PRs get no secrets, so they always fail and reveal nothing.
+# Every file is read as text (-a), so a .gitattributes "binary" entry in a PR cannot hide a file.
 name: name-check
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
   push:
     branches: [main]
-  issues:
-    types: [opened, edited]
-  issue_comment:
-    types: [created, edited]
 permissions:
   contents: read
 jobs:
@@ -62,7 +61,7 @@ jobs:
             local paths n
             n=$(git -c core.quotePath=false ls-files | grep -c -i -F -f "$terms" || true)
             [ "$n" -gt 0 ] && hit "$n file path(s) contain a listed word."
-            git -c core.quotePath=false grep -I -l -i -F -f "$terms" HEAD -- . | sed 's/^HEAD://' > "$RUNNER_TEMP/files" || true
+            git -c core.quotePath=false grep -a -l -i -F -f "$terms" HEAD -- . | sed 's/^HEAD://' > "$RUNNER_TEMP/files" || true
             while IFS= read -r p; do
               if printf '%s' "$p" | grep -q -i -F -f "$terms"; then hit "A file whose path contains a listed word also contains one."
               else hit "$p contains a listed word."; fi
@@ -78,10 +77,5 @@ jobs:
               before=$(ev .before); after=$(ev .after)
               if [ "$before" = "0000000000000000000000000000000000000000" ]; then commits "$after"; else commits "$before..$after"; fi
               tree ;;
-            issues)
-              text "The issue title" "$(ev .issue.title)"
-              text "The issue text" "$(ev .issue.body)" ;;
-            issue_comment)
-              text "The comment" "$(ev .comment.body)" ;;
           esac
           if [ "$found" -eq 0 ]; then echo "No listed words found."; else exit 1; fi
