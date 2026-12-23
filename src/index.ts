@@ -1,7 +1,7 @@
 // sente (working name): one Worker for the page, the API, the GitHub webhook and, later, the MCP endpoint.
 
 import { readSession, signSession, verifyWebhook, type Session } from "./lib/crypto.ts";
-import { type Access, addLabels, branchGuarded, mergeRole, getPull, mergePull, pullFiles, canRead, prState, type PrState, Budget, BudgetExhausted, currentLabels, installationRepos, installationToken, closedPage, issuesPage, loginUser, PAGE, removeLabel, type Repo } from "./lib/github.ts";
+import { type Access, addLabels, branchGuarded, mergeRole, getPull, mergePull, closeIssue, pullFiles, canRead, prState, type PrState, Budget, BudgetExhausted, currentLabels, installationRepos, installationToken, closedPage, issuesPage, loginUser, PAGE, removeLabel, type Repo } from "./lib/github.ts";
 import { safeUrl, toCard } from "./lib/cards.ts";
 import { isAllowed } from "./lib/allow.ts";
 import { trimDiff } from "./lib/diff.ts";
@@ -65,7 +65,7 @@ const langOf = (req: Request): Lang => pickLang(cookie(req, "sente_lang"), req.h
 async function cardsOf(env: Env, uid: number): Promise<CardRow[]> {
   // Only cards from installations whose repo access was checked at a recent login.
   const r = await env.DB.prepare(
-    "SELECT c.host, c.owner, c.repo, c.number, c.is_pr, c.title, c.url, c.labels, c.kind FROM cards c " +
+    "SELECT c.host, c.owner, c.repo, c.number, c.is_pr, c.title, c.url, c.labels, c.kind, r.can_merge AS can_close FROM cards c " +
     "JOIN repos r ON r.user_id = c.user_id AND r.host = c.host AND r.owner = c.owner AND r.name = c.repo " +
     "JOIN installations i ON i.user_id = r.user_id AND i.installation_id = r.installation_id " +
     `WHERE c.user_id = ? AND ${FRESH} ORDER BY c.created_at`,
@@ -134,6 +134,44 @@ async function mark(req: Request, env: Env, s: Session): Promise<Response> {
     // A scan under way may have staged this card already; keep the new mark there too so the swap does not undo it.
     env.DB.prepare("UPDATE cards_stage SET labels = ? WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(JSON.stringify(next), s.uid, host, owner, repo, Number(num)),
     env.DB.prepare("INSERT INTO history (user_id, host, owner, repo, number, action) VALUES (?, ?, ?, ?, ?, ?)").bind(s.uid, host, owner, repo, Number(num), mark as string),
+  ]);
+  return Response.json({ ok: true });
+}
+
+/** Close one of this user's open issues as done or won't do, only when they press its button on the page.
+ *  Refused unless the card is their issue, their repo access is fresh, and GitHub says right now that they may
+ *  write there (the App's token could close issues anywhere it is installed). */
+async function close(req: Request, env: Env, s: Session): Promise<Response> {
+  if (req.headers.get("x-sente") !== "1") return new Response("forbidden", { status: 403 });
+  const { key, reason } = (await req.json().catch(() => ({}))) as { key?: string; reason?: string };
+  const m = KEY_RE.exec(key || "");
+  if (!m || !isHost(m[1]) || m[1] !== GITHUB || (reason !== "completed" && reason !== "not_planned")) return new Response("bad request", { status: 400 });
+  const [, host, owner, repo, num] = m;
+  const n = Number(num);
+  const row = await env.DB.prepare(
+    // can_merge is write, maintain or admin: the same bar the live check below uses, so the buttons show only
+    // where the close will be allowed (triage can sort labels but is not let close here).
+    `SELECT r.installation_id AS inst, r.can_merge AS w, (${FRESH}) AS fresh FROM cards c ` +
+    "JOIN repos r ON r.user_id = c.user_id AND r.host = c.host AND r.owner = c.owner AND r.name = c.repo " +
+    "JOIN installations i ON i.user_id = r.user_id AND i.installation_id = r.installation_id " +
+    "WHERE c.user_id = ? AND c.host = ? AND c.owner = ? AND c.repo = ? AND c.number = ? AND c.is_pr = 0",
+  ).bind(s.uid, host, owner, repo, n).first<{ inst: number | null; w: number; fresh: number }>();
+  if (!row || !row.inst) return new Response("not found", { status: 404 });
+  if (!row.fresh) return new Response("sign in again", { status: 401 });
+  if (!row.w) return new Response("you cannot close issues in this repo", { status: 403 });
+  const token = await installationToken(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY, row.inst);
+  const r = { owner, name: repo };
+  if (!(await mergeRole(token, r, s.login))) return new Response("you cannot close issues in this repo", { status: 403 });
+  try {
+    await closeIssue(token, r, n, reason);
+  } catch {
+    return new Response("GitHub did not close it", { status: 502 });
+  }
+  const where = [s.uid, host, owner, repo, n] as const;
+  await env.DB.batch([
+    // Like a merge, the staged copy of a scan under way is left to that scan's own closed-item pass.
+    env.DB.prepare("DELETE FROM cards WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(...where),
+    env.DB.prepare("INSERT INTO history (user_id, host, owner, repo, number, action) VALUES (?, ?, ?, ?, ?, ?)").bind(...where, reason === "completed" ? "done" : "skip"),
   ]);
   return Response.json({ ok: true });
 }
@@ -527,6 +565,10 @@ export default {
     if (req.method === "POST" && url.pathname === "/api/mark") {
       if (!s) return new Response("sign in first", { status: 401 });
       return mark(req, env, s);
+    }
+    if (req.method === "POST" && url.pathname === "/api/close") {
+      if (!s) return new Response("sign in first", { status: 401 });
+      return close(req, env, s);
     }
     if (req.method === "POST" && url.pathname === "/api/files") {
       if (!s) return new Response("sign in first", { status: 401 });

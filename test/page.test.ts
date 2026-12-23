@@ -111,6 +111,15 @@ test("homeBody: held and waiting cards are drawn with their sorting, and the rea
   assert.ok(out.includes('data-m="todo">未処理に戻す'));
 });
 
+test("homeBody: issue cards get Done and Won't do only where the person may write", () => {
+  const card = { host: "github", owner: "o", repo: "r", number: 5, is_pr: 0, title: "t", url: "https://github.com/o/r/issues/5", labels: "[]", kind: "issue" };
+  const yes = homeBody("ja", { login: "me", uid: 1, groups: groupRows([]), cards: [{ ...card, can_close: 1 }] });
+  assert.ok(yes.includes('data-m="close" data-r="completed"'));
+  assert.ok(yes.includes('data-m="close" data-r="not_planned"'));
+  const no = homeBody("ja", { login: "me", uid: 1, groups: groupRows([]), cards: [{ ...card, can_close: 0 }] });
+  assert.ok(!no.includes('data-m="close"'));
+});
+
 test("homeBody: the repository filter keeps owners apart", () => {
   const out = homeBody("en", { login: "me", uid: 1, groups: groupRows([row({ owner: "alice", repo: "app" }), row({ owner: "bob", repo: "app", number: 2 })]), cards: [] });
   assert.ok(out.includes('<option value="alice/app">alice/app</option>'));

@@ -9,7 +9,7 @@ import { safeUrl } from "./hosts.ts";
 
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-export type CardRow = { host: string; owner: string; repo: string; number: number; is_pr: number; title: string; url: string; labels: string; kind: string };
+export type CardRow = { host: string; owner: string; repo: string; number: number; is_pr: number; title: string; url: string; labels: string; kind: string; can_close?: number };
 
 const CSS = `:root{color-scheme:light dark;--bg:light-dark(#eef3f8,#0b1520);--card:light-dark(#fff,#13263a);--ink:light-dark(#163049,#e4edf6);
 --mut:light-dark(#6b7f93,#94a8bc);--line:light-dark(#d6e1ec,#24405c);--navy:light-dark(#163e64,#2b5d8f);--org:light-dark(#e8743b,#f08a55);
@@ -77,12 +77,13 @@ dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weigh
 .seg{min-height:40px;border:0;border-radius:999px;background:transparent;color:var(--mut);font-weight:700;padding:0 16px}.seg span{font-weight:400}
 .seg[aria-pressed=true]{background:var(--navy);color:#fff}
 li[data-m=hold] .b-hold,li[data-m=wait] .b-wait,li[data-m=todo] .b-todo{display:none}
+.b-done{border-color:var(--navy);color:var(--navy)}.b-skip{color:var(--mut)}
 .toast button{margin-inline-start:12px;border:0;background:transparent;color:inherit;font-weight:900;text-decoration:underline;min-height:32px}
 @media (max-width:560px){.acct .who{display:none}li{grid-template-columns:1fr}.acts{grid-column:1;grid-row:auto;justify-content:flex-start;max-width:none}.head{padding:16px}.badge{width:72px;height:72px}.badge b{font-size:28px}}`;
 
 /** Strings the script needs, as a JSON block (not executed, so the page keeps script-src 'self'). */
 function scriptStrings(t: Dict): string {
-  const s = { show: t.showChanges, hide: t.hideChanges, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), merged: t.doneMerge, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed };
+  const s = { show: t.showChanges, hide: t.hideChanges, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), askDone: t.confirmClose("\u0000"), askSkip: t.confirmSkip("\u0000"), closeDone: t.closeDone, closeSkip: t.closeSkip, closedDone: t.closedDone, closedSkip: t.closedSkip, closeNote: t.confirmCloseNote, merged: t.doneMerge, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed };
   return JSON.stringify(s).replace(/</g, "\\u003c");
 }
 
@@ -132,6 +133,12 @@ export function signInAgain(lang: Lang): string {
 // All three are drawn; the one matching the card's own sorting is hidden by CSS, so a card can move between them.
 const sortButtons = (t: Dict) => `<button class="b-hold" data-m="hold">${esc(t.hold)}</button><button class="b-wait" data-m="wait">${esc(t.wait)}</button>` +
   `<button class="b-todo" data-m="todo">${esc(t.backToTodo)}</button>`;
+/** Done and Won't do on an issue where the person has write access or more (not triage). Each asks first in the page's dialog. */
+const closeButtons = (c: CardRow, t: Dict) => !c.is_pr && c.can_close
+  ? `<button class="b-done" data-m="close" data-r="completed" data-t="${esc(`${c.repo} #${c.number}`)}">${esc(t.closeDone)}</button>` +
+    `<button class="b-skip" data-m="close" data-r="not_planned" data-t="${esc(`${c.repo} #${c.number}`)}">${esc(t.closeSkip)}</button>`
+  : "";
+
 /** The card's sorting from its labels; anything unreadable counts as not yet sorted. */
 function markFrom(labels: string): Mark {
   try { const v = JSON.parse(labels); return Array.isArray(v) ? markOf(v.map(String)) : "todo"; } catch { return "todo"; }
@@ -159,7 +166,7 @@ function prItem(r: PrRow, group: Group, t: Dict): string {
 
 function cardItem(c: CardRow, t: Dict): string {
   return `<li data-k="${esc(keyOf(c))}" data-f="other" data-m="${markFrom(c.labels)}" data-pr="${c.is_pr ? 1 : 0}" data-repo="${esc(`${c.owner}/${c.repo}`)}" data-s="${esc(findText(c.repo, c.number, c.title, c.labels))}"><span class="rr"><span class="tag">${esc(t.kind[c.kind] ?? c.kind)}</span>${esc(c.repo)} #${c.number}</span>` +
-    `${link(c.host, c.url, c.title)}<span class="acts">${sortButtons(t)}</span></li>`;
+    `${link(c.host, c.url, c.title)}<span class="acts">${closeButtons(c, t)}${sortButtons(t)}</span></li>`;
 }
 
 export type HomeData = { login: string; uid: number; groups: Record<Group, PrRow[]>; cards: CardRow[] };
@@ -192,7 +199,7 @@ export function homeBody(lang: Lang, d: HomeData): string {
   const prs = groups || `<section class="sec"><p class="empty">${esc(t.noPrs)}</p></section>`;
   const cards = `<section class="sec"><h2>${esc(t.others)} <span class="n">${d.cards.length}</span></h2>` +
     (d.cards.length ? `<ul>${d.cards.map((c) => cardItem(c, t)).join("")}</ul>` : `<p class="empty">${esc(t.noCards)}</p>`) + `</section>`;
-  const dialog = `<dialog id="cf"><p id="cfq"></p><small>${esc(t.confirmMergeNote)}</small><div class="dacts">` +
+  const dialog = `<dialog id="cf"><p id="cfq"></p><small id="cfnote">${esc(t.confirmMergeNote)}</small><div class="dacts">` +
     `<button id="cfn">${esc(t.cancel)}</button><button id="cfy" class="b-merge">${esc(t.merge)}</button></div></dialog>`;
   return head + filters + prs + cards + dialog + `<div class="toast" id="toast" role="status" aria-live="polite"></div>` +
     `<script type="application/json" id="strings">${scriptStrings(t)}</script><script src="/app.js"></script>`;
@@ -205,7 +212,8 @@ export const APP_JS = `(()=>{const S=JSON.parse(document.getElementById("strings
 const say=(m,bad,undo)=>{toast.textContent=m;toast.classList.toggle("bad",!!bad);if(undo){const u=document.createElement("button");u.type="button";u.textContent=S.undo;u.onclick=()=>{toast.textContent="";undo()};toast.append(u)}
 clearTimeout(tt);tt=setTimeout(()=>{toast.textContent=""},bad?6000:undo?8000:3000)};
 const dlg=document.getElementById("cf");
-const ask=t=>new Promise(res=>{document.getElementById("cfq").textContent=S.ask.replace("\\u0000",t);
+// q: the question with the item's name in it; yes: the confirm button's words; note: the small print under it.
+const ask=(q,yes,note)=>new Promise(res=>{document.getElementById("cfq").textContent=q;document.getElementById("cfy").textContent=yes;document.getElementById("cfnote").textContent=note;
 const y=document.getElementById("cfy"),n=document.getElementById("cfn");const done=v=>{y.onclick=n.onclick=dlg.onclose=null;if(dlg.open)dlg.close();res(v)};
 y.onclick=()=>done(true);n.onclick=()=>done(false);dlg.onclose=()=>done(false);dlg.showModal();y.focus()});
 let ff="",sg="todo";const fq=document.getElementById("fq"),fpr=document.getElementById("fpr"),frepo=document.getElementById("frepo");
@@ -237,15 +245,18 @@ box.append(df)}
 if(d.more)box.append(el("p","nt",d.total==null?S.moreU.replace("\\u0001",String(d.files.length)):S.more.replace("\\u0001",String(d.files.length)).replace("\\u0002",String(d.total))))};
 document.addEventListener("click",e=>{const b=e.target.closest("button[data-diff]");if(b)showDiff(b,b.closest("li"))});
 document.addEventListener("click",async e=>{const b=e.target.closest("button[data-m]");if(!b)return;const li=b.closest("li");
-if(li.dataset.busy)return;const m=b.dataset.m;if(m==="merge"&&!(await ask(b.dataset.t)))return;
+if(li.dataset.busy)return;const m=b.dataset.m;
+if(m==="merge"&&!(await ask(S.ask.replace("\\u0000",b.dataset.t),S.merge,S.note)))return;
+if(m==="close"&&!(await ask((b.dataset.r==="completed"?S.askDone:S.askSkip).replace("\\u0000",b.dataset.t),b.dataset.r==="completed"?S.closeDone:S.closeSkip,S.closeNote)))return;
 const lock=on=>{li.querySelectorAll("button[data-m]").forEach(x=>x.disabled=on);if(on)li.dataset.busy="1";else delete li.dataset.busy};
 const send=async mk=>{let ok=false,why="";try{const r=mk==="merge"
 ?await fetch("/api/merge",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,sha:b.dataset.sha})})
+:mk==="close"?await fetch("/api/close",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,reason:b.dataset.r})})
 :await fetch("/api/mark",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,mark:mk})});
 ok=r.ok;if(!ok)why=await r.text()}catch(_){}return[ok,why]};
 lock(true);const prev=li.dataset.m;const[ok,why]=await send(m);lock(false);
 if(!ok){say(why||S.failed,true);return}
-if(m==="merge"){li.remove();count();say(S.merged);return}
+if(m==="merge"||m==="close"){li.remove();count();say(m==="merge"?S.merged:b.dataset.r==="completed"?S.closedDone:S.closedSkip);return}
 li.dataset.m=m;count();
 // A sorting can be taken back once, right after: the same request with the card's earlier sorting.
 say(S[m],false,async()=>{if(li.dataset.busy)return;lock(true);const[ok2,why2]=await send(prev);lock(false);if(ok2){li.dataset.m=prev;count()}else say(why2||S.failed,true)})})

@@ -121,6 +121,11 @@ export async function addLabels(token: string, repo: Repo, number: number, label
   if (labels.length) await gh(`/repos/${repo.owner}/${repo.name}/issues/${number}/labels`, token, { method: "POST", body: JSON.stringify({ labels }) });
 }
 
+/** Close an issue with GitHub's reason: completed (done) or not_planned (won't do). */
+export async function closeIssue(token: string, repo: Repo, number: number, reason: "completed" | "not_planned"): Promise<void> {
+  await gh(`/repos/${repo.owner}/${repo.name}/issues/${number}`, token, { method: "PATCH", body: JSON.stringify({ state: "closed", state_reason: reason }) });
+}
+
 export async function removeLabel(token: string, repo: Repo, number: number, label: string, okIfMissing = false): Promise<void> {
   try {
     await gh(`/repos/${repo.owner}/${repo.name}/issues/${number}/labels/${encodeURIComponent(label)}`, token, { method: "DELETE" });
