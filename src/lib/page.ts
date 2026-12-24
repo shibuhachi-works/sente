@@ -64,7 +64,7 @@ dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weigh
 .dacts .b-merge{border-color:var(--org);background:var(--org);color:#fff}
 .land{text-align:center;padding:40px 20px}.land h1{font-size:40px;margin:0;font-weight:900;color:var(--link)}
 .cta{display:inline-flex;align-items:center;min-height:52px;margin-top:18px;padding:0 24px;border-radius:14px;background:var(--org);color:#fff;font-weight:900;text-decoration:none;font-size:17px}
-.hmain{flex:1;min-width:0}
+.hmain{flex:1;min-width:0}.sync{margin-top:8px;min-height:40px;border:1px solid rgba(255,255,255,.45);border-radius:999px;background:transparent;color:#fff;padding:0 16px;font-weight:700;font-size:14px}
 .acct{position:relative;align-self:flex-start}.acct summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;padding:4px 10px 4px 4px;border-radius:999px;background:rgba(255,255,255,.12)}
 .acct summary::-webkit-details-marker{display:none}.acct summary:focus-visible{outline:2px solid var(--org);outline-offset:2px}
 .acct img,.acct .ph{width:36px;height:36px;border-radius:50%;display:block}.acct .ph{background:var(--org);color:#fff;font-weight:900;display:grid;place-items:center}
@@ -96,6 +96,7 @@ dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weigh
 .seg[aria-pressed=true]{background:var(--navy);color:#fff}
 li[data-m=hold] .b-hold,li[data-m=wait] .b-wait,li[data-m=todo] .b-todo{display:none}
 .tag.tu,.tag.ty{color:#fff;padding:1px 8px;border-radius:8px}.tag.tu{background:var(--org)}.tag.ty{background:var(--navy)}
+.more{width:100%;min-height:48px;margin-top:8px;border:2px solid var(--line);border-radius:14px;background:transparent;font-weight:900}.more[hidden]{display:none}
 .b-done{background:var(--sky);color:var(--skyink)}.b-skip{background:var(--grey);color:var(--greyink)}
 .toast button{margin-inline-start:12px;border:0;background:transparent;color:inherit;font-weight:900;text-decoration:underline;min-height:32px}
 .view{margin-top:14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}.view .segs{margin:0}.view #left{color:var(--mut);font-weight:700}
@@ -111,7 +112,7 @@ li[data-m=hold] .b-hold,li[data-m=wait] .b-wait,li[data-m=todo] .b-todo{display:
 
 /** Strings the script needs, as a JSON block (not executed, so the page keeps script-src 'self'). */
 function scriptStrings(t: Dict): string {
-  const s = { show: t.showChanges, hide: t.hideChanges, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), askDone: t.confirmClose("\u0000"), askSkip: t.confirmSkip("\u0000"), closeDone: t.closeDone, closeSkip: t.closeSkip, closedDone: t.closedDone, closedSkip: t.closedSkip, closeNote: t.confirmCloseNote, merged: t.doneMerge, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed, left: t.left("\u0001"), askAi: t.askAi, askHead: t.askHead, askPr: t.askPr, askIssue: t.askIssue, copied: t.copied, copyFailed: t.copyFailed, noMatch: t.noMatch, allDone: t.allDone };
+  const s = { show: t.showChanges, hide: t.hideChanges, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), askDone: t.confirmClose("\u0000"), askSkip: t.confirmSkip("\u0000"), closeDone: t.closeDone, closeSkip: t.closeSkip, closedDone: t.closedDone, closedSkip: t.closedSkip, closeNote: t.confirmCloseNote, merged: t.doneMerge, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed, left: t.left("\u0001"), syncNow: t.syncNow, syncing: t.syncing, synced: t.synced, syncedPart: t.syncedPart, syncSoon: t.syncSoon, syncFailed: t.syncFailed, more50: t.showMore("\u0001"), askAi: t.askAi, askHead: t.askHead, askPr: t.askPr, askIssue: t.askIssue, copied: t.copied, copyFailed: t.copyFailed, noMatch: t.noMatch, allDone: t.allDone };
   return JSON.stringify(s).replace(/</g, "\\u003c");
 }
 
@@ -256,10 +257,11 @@ export function homeBody(lang: Lang, d: HomeData): string {
   const tu = (x: { labels: string; assignees?: string | null; reviewers?: string | null }) => turnOf(x, d.login, urg);
   const prCount = d.groups.ready.length + d.groups.fix.length + d.groups.waiting.length;
   const head = `<header class="head"><div class="badge"><b id="readyn">${d.groups.ready.filter((r) => markFrom(r.labels) === "todo").length}</b><small>${esc(t.readyBadge)}</small></div>` +
-    `<div class="hmain"><h1>${esc(t.today)}</h1><p>${esc(t.summary(prCount, d.cards.length))}</p></div>${accountMenu(lang, d.login, d.uid, d.theme ?? "auto")}</header>`;
+    `<div class="hmain"><h1>${esc(t.today)}</h1><p>${esc(t.summary(prCount, d.cards.length))}</p><button type="button" class="sync" id="sync">${esc(t.syncNow)}</button></div>${accountMenu(lang, d.login, d.uid, d.theme ?? "auto")}</header>`;
+  const more = `<button type="button" class="more" data-more hidden></button>`;
   const groups = (["ready", "fix", "waiting"] as Group[]).filter((g) => d.groups[g].length)
     .map((g) => `<section class="sec ${g}"><h2>${esc(titles[g])} <span class="n">${d.groups[g].length}</span></h2>` +
-      `<ul>${turnFirst(d.groups[g], tu).map((r) => prItem(r, g, t, tu(r), now)).join("")}</ul></section>`).join("");
+      `<ul>${turnFirst(d.groups[g], tu).map((r) => prItem(r, g, t, tu(r), now)).join("")}</ul>${more}</section>`).join("");
   const repos = [...new Set([...d.groups.ready, ...d.groups.fix, ...d.groups.waiting, ...d.cards].map((x) => `${x.owner}/${x.repo}`))].sort();
   const chip = (f: string, label: string, n: number) => `<button type="button" class="chip" data-ff="${f}" aria-pressed="${f === ""}">${esc(label)} <span>${n}</span></button>`;
   const total = prCount + d.cards.length;
@@ -290,7 +292,7 @@ export function homeBody(lang: Lang, d: HomeData): string {
   const up = total ? `<div class="up" id="up" hidden><button type="button" class="later" id="later">${esc(t.later)}</button><div id="upbox"><h2>${esc(t.upNext)}</h2><ul id="upl"></ul></div></div>` : "";
   const prs = groups || `<section class="sec"><p class="empty">${esc(t.noPrs)}</p></section>`;
   const cards = `<section class="sec"><h2>${esc(t.others)} <span class="n">${d.cards.length}</span></h2>` +
-    (d.cards.length ? `<ul>${turnFirst(d.cards, tu).map((c) => cardItem(c, t, tu(c), now)).join("")}</ul>` : `<p class="empty">${esc(t.noCards)}</p>`) + `</section>`;
+    (d.cards.length ? `<ul>${turnFirst(d.cards, tu).map((c) => cardItem(c, t, tu(c), now)).join("")}</ul>${more}` : `<p class="empty">${esc(t.noCards)}</p>`) + `</section>`;
   const dialog = `<dialog id="cf"><p id="cfq"></p><small id="cfnote">${esc(t.confirmMergeNote)}</small><div class="dacts">` +
     `<button id="cfn">${esc(t.cancel)}</button><button id="cfy" class="b-merge">${esc(t.merge)}</button></div></dialog>`;
   // Shown by the script when the cards have changed since this page was drawn. The page is never redrawn by itself.
@@ -312,6 +314,7 @@ const y=document.getElementById("cfy"),n=document.getElementById("cfn");const do
 y.onclick=()=>done(true);n.onclick=()=>done(false);dlg.onclose=()=>done(false);dlg.showModal();y.focus()});
 let ff="",sg="todo",md="judge";try{if(localStorage.getItem("sente.mode")==="work")md="work"}catch(_){}
 let vw="one",pin="";try{if(localStorage.getItem("sente.view")==="list")vw="list"}catch(_){}
+const STEP=50;let limit=new Map(),listed=""; // how many cards each section shows in a list; back to STEP when the list changes
 let acts=0; // requests sent by buttons so far
 const putOff=new Set(); // cards put off with Later, in that order; they come after the rest until the page is reloaded
 const fq=document.getElementById("fq"),fpr=document.getElementById("fpr"),frepo=document.getElementById("frepo");
@@ -323,6 +326,9 @@ const any=hits.length;
 const one=vw==="one"&&sg==="todo"&&!q&&any>0;let seq=[];
 if(one){const put=[...putOff],rank=li=>li.dataset.k===pin?-1:put.indexOf(li.dataset.k)+1;
 seq=hits.sort((a,b)=>rank(a)-rank(b)||b.dataset.p-a.dataset.p);seq.forEach((li,i)=>{li.hidden=i>0})}
+const now=[q,pr,rp,ff,sg,md,vw].join("\\n");if(now!==listed){listed=now;limit=new Map()}
+const perSec=new Map();hits.forEach(li=>{const s=li.closest("section");if(!perSec.has(s))perSec.set(s,[]);perSec.get(s).push(li)});
+document.querySelectorAll("button[data-more]").forEach(b=>{const s=b.closest("section"),l=perSec.get(s)||[],n=limit.get(s)||STEP;b.hidden=one||l.length<=n;if(!one)l.forEach((li,i)=>{li.hidden=i>=n});b.textContent=S.more50.replace("\\u0001",String(l.length-n))});
 document.body.classList.toggle("one",one);
 const left=document.getElementById("left");if(left)left.textContent=sg==="todo"&&any?S.left.replace("\\u0001",String(any)):"";
 const up=document.getElementById("up");if(up){up.hidden=!one||any<2;const ul=document.getElementById("upl");ul.textContent="";
@@ -349,6 +355,10 @@ const toCard=()=>{if(!document.body.classList.contains("one"))return;const li=do
 document.addEventListener("click",e=>{const g=e.target.closest("[data-go]");
 if(g){pin=g.dataset.go;putOff.delete(pin);apply();toCard();return}
 if(e.target.closest("#later")){const li=document.querySelector("li[data-k]:not([hidden])");if(!li)return;pin="";putOff.delete(li.dataset.k);putOff.add(li.dataset.k);apply();toCard()}});
+document.addEventListener("click",e=>{const b=e.target.closest("button[data-more]");if(!b)return;const s=b.closest("section"),n=limit.get(s)||STEP;limit.set(s,n+STEP);
+const before=new Set(s.querySelectorAll("li[data-k]:not([hidden])"));apply();
+// Focus goes to the first card that was added, so the keyboard carries on from there.
+const li=[...s.querySelectorAll("li[data-k]:not([hidden])")].find(x=>!before.has(x));if(li){li.tabIndex=-1;li.focus({preventScroll:true})}});
 const showMode=()=>document.querySelectorAll("[data-mode]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.mode===md)));
 document.addEventListener("click",e=>{const b=e.target.closest("[data-mode]");if(!b||b.dataset.mode===md)return;md=b.dataset.mode;try{localStorage.setItem("sente.mode",md)}catch(_){}showMode();pick("");count()});
 [fq,fpr,frepo].forEach(x=>{if(x)x.addEventListener("input",apply)});
@@ -408,10 +418,18 @@ if(typeof d.rev==="number"&&d.rev!==rev){const p=await fetch("/",{cache:"no-stor
 if(n&&acts===was&&!document.querySelector("li[data-busy]")){if(shown(doc)===shown(document))rev=Number(n.dataset.rev);else nw.firstChild.hidden=false}}}catch(_){}busy=false};
 if(nw){setInterval(news,60000);document.addEventListener("visibilitychange",()=>{if(Date.now()-asked>5000)news()});
 // Showing the changes redraws the page, but keeps the place: the card in view, cards put off, and the filters.
-nw.querySelector("button").onclick=()=>{const li=document.body.classList.contains("one")&&document.querySelector("li[data-k]:not([hidden])");
-try{sessionStorage.setItem("sente.keep",JSON.stringify({pin:li?li.dataset.k:"",put:[...putOff],sg,ff,q:fq?fq.value:"",pr:fpr?fpr.value:"",rp:frepo?frepo.value:""}))}catch(_){}location.reload()}}
+nw.querySelector("button").onclick=()=>redraw()}
+const redraw=msg=>{const li=document.body.classList.contains("one")&&document.querySelector("li[data-k]:not([hidden])");
+try{sessionStorage.setItem("sente.keep",JSON.stringify({msg,pin:li?li.dataset.k:"",put:[...putOff],sg,ff,q:fq?fq.value:"",pr:fpr?fpr.value:"",rp:frepo?frepo.value:""}))}catch(_){}location.reload()};
+const sy=document.getElementById("sync");if(sy)sy.onclick=async()=>{sy.disabled=true;sy.textContent=S.syncing;let r=null,d={};
+try{r=await fetch("/api/refresh",{method:"POST",headers:{"x-sente":"1"}});if(r.ok)d=await r.json()}catch(_){}
+sy.disabled=false;sy.textContent=S.syncNow;
+if(!r||!r.ok){say(r&&r.status===429?S.syncSoon:r&&r.status===401?await r.text():S.syncFailed,true);return}
+// Not while a card's button is still at work: its answer would be lost with the page.
+if(document.querySelector("li[data-busy]")||dlg.open){say(S.synced);news();return}
+redraw(d.done?S.synced:S.syncedPart)};
 try{const k=JSON.parse(sessionStorage.getItem("sente.keep")||"null");sessionStorage.removeItem("sente.keep");
-if(k){pin=k.pin;k.put.forEach(x=>putOff.add(x));if(fq)fq.value=k.q;if(fpr)fpr.value=k.pr;if(frepo){frepo.value=k.rp;if(frepo.selectedIndex<0)frepo.value=""}
+if(k){if(k.msg)say(k.msg);pin=k.pin;k.put.forEach(x=>putOff.add(x));if(fq)fq.value=k.q;if(fpr)fpr.value=k.pr;if(frepo){frepo.value=k.rp;if(frepo.selectedIndex<0)frepo.value=""}
 sg=k.sg;document.querySelectorAll(".seg[data-seg]").forEach(x=>x.setAttribute("aria-pressed",String(x.dataset.seg===sg)));
 if([...document.querySelectorAll(".chip[data-ff]")].some(x=>x.dataset.ff===k.ff))pick(k.ff)}}catch(_){}
 showMode();showView();count()})();`;
