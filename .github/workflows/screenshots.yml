@@ -116,7 +116,8 @@ jobs:
           done
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
-          ls ../shots/before >/dev/null 2>&1 && echo "before=1" >> "$GITHUB_OUTPUT" || echo "before=0" >> "$GITHUB_OUTPUT"
+          # The base may have stopped part-way: name only the pictures that exist, so no row links to a missing one.
+          echo "before=$(ls ../shots/before 2>/dev/null | sed -n 's/\.png$//p' | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
       - name: Put the table in the pull request's description
         uses: actions/github-script@v7
         env:
@@ -127,11 +128,12 @@ jobs:
           script: |
             const { owner, repo } = context.repo;
             const number = context.payload.pull_request.number;
-            const { SHA, DIR, BEFORE } = process.env;
+            const { SHA, DIR } = process.env;
+            const before = new Set((process.env.BEFORE ?? "").split(/\s+/).filter(Boolean));
             const names = { "desktop-ja-light": "パソコン（明るい）", "desktop-ja-dark": "パソコン（暗い）", "mobile-ja-light": "スマホ（明るい）" };
             const url = (side, n) => `https://raw.githubusercontent.com/${owner}/${repo}/${SHA}/${DIR.split("/").map(encodeURIComponent).join("/")}/${side}/${n}.png`;
             const rows = Object.entries(names).map(([n, label]) =>
-              `| ${label} | ${BEFORE === "1" ? `![変更前](${url("before", n)})` : "撮れず"} | ![変更後](${url("after", n)}) |`);
+              `| ${label} | ${before.has(n) ? `![変更前](${url("before", n)})` : "撮れず"} | ![変更後](${url("after", n)}) |`);
             const START = "<!-- sente-shots:start -->", END = "<!-- sente-shots:end -->";
             const table = [START,
               "見本のカードで撮った画面です（本物のリポやカードは写りません）。",
