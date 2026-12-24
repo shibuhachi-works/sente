@@ -75,7 +75,7 @@ dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weigh
 .ic{width:18px;height:18px;margin-inline-end:6px;vertical-align:-3px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .acct .ml{margin:6px 10px 0;font-size:12px;opacity:.7}.acct .langs{display:flex;gap:4px;flex-wrap:wrap;padding:0 4px}.acct .langs [aria-current]{padding:8px 10px;font-weight:700;border-radius:10px;background:var(--line)}
 .acct .out{border-top:1px solid var(--line);border-radius:0 0 10px 10px;margin-top:6px;color:var(--red)!important}
-.b-diff{background:transparent;color:var(--skyink)}
+.b-diff,.b-ask{background:transparent;color:var(--skyink)}
 .diff{grid-column:1/-1;margin-top:6px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;max-height:70vh;overflow:auto;border:1px solid var(--line);border-radius:12px}
 .diff .df{border-top:1px solid var(--line)}.diff .df:first-child{border-top:0}
 .diff .dh{position:sticky;top:0;background:var(--card);padding:6px 10px;font-weight:700;display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
@@ -111,7 +111,7 @@ li[data-m=hold] .b-hold,li[data-m=wait] .b-wait,li[data-m=todo] .b-todo{display:
 
 /** Strings the script needs, as a JSON block (not executed, so the page keeps script-src 'self'). */
 function scriptStrings(t: Dict): string {
-  const s = { show: t.showChanges, hide: t.hideChanges, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), askDone: t.confirmClose("\u0000"), askSkip: t.confirmSkip("\u0000"), closeDone: t.closeDone, closeSkip: t.closeSkip, closedDone: t.closedDone, closedSkip: t.closedSkip, closeNote: t.confirmCloseNote, merged: t.doneMerge, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed, left: t.left("\u0001"), noMatch: t.noMatch, allDone: t.allDone };
+  const s = { show: t.showChanges, hide: t.hideChanges, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), askDone: t.confirmClose("\u0000"), askSkip: t.confirmSkip("\u0000"), closeDone: t.closeDone, closeSkip: t.closeSkip, closedDone: t.closedDone, closedSkip: t.closedSkip, closeNote: t.confirmCloseNote, merged: t.doneMerge, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed, left: t.left("\u0001"), askAi: t.askAi, askHead: t.askHead, askPr: t.askPr, askIssue: t.askIssue, copied: t.copied, copyFailed: t.copyFailed, noMatch: t.noMatch, allDone: t.allDone };
   return JSON.stringify(s).replace(/</g, "\\u003c");
 }
 
@@ -222,6 +222,9 @@ function version(x: { title: string; labels: string; assignees?: string | null }
   return h.toString(36);
 }
 
+/** Copies words to hand to an AI. Which words fit depends on the card; the script adds its title, number and link. */
+const askButton = (what: keyof Dict["askAi"], t: Dict) => `<button class="b-ask" data-ask="${what}">${esc(t.askCopy)}</button>`;
+
 /** The reasons a card comes early; shown only when cards are gone through one by one. */
 const why = (s: Score, t: Dict) => { const w = reasons(s, t); return w.length ? `<span class="why">${w.map((x) => `<span>${esc(x)}</span>`).join("")}</span>` : ""; };
 
@@ -233,14 +236,14 @@ function prItem(r: PrRow, group: Group, t: Dict, u: Turn, now: number): string {
     ? `<button class="b-merge" data-m="merge" data-sha="${esc(r.head_sha)}" data-t="${esc(`${r.repo} #${r.number}`)}">${esc(t.merge)}</button>` : "";
   return `<li data-k="${esc(keyOf(r))}" data-f="${group}" data-m="${markFrom(r.labels)}" data-w="${modeOf(true, labelsOf(r.labels), group)}" data-pr="1" data-repo="${esc(`${r.owner}/${r.repo}`)}"${turnData(u)} data-p="${sc.points}" data-s="${esc(findText(r.repo, r.number, r.title, r.labels))}" data-v="${version(r, [r.can_merge, r.head_sha, r.merge_state, r.checks, r.review, r.review_comments, r.additions, r.deletions, r.changed_files, r.reviewers || "[]"])}">` +
     `<span class="rr">${turnTags(u, t)}${esc(r.repo)} #${r.number}</span>${link(r.host, r.url, r.title)}` +
-    `<span class="rf">${facts(r, t).map(esc).join(" · ")}</span>${why(sc, t)}<span class="acts">${merge}<button class="b-diff" data-diff aria-expanded="false">${esc(t.showChanges)}</button>${sortButtons(t)}</span>` +
+    `<span class="rf">${facts(r, t).map(esc).join(" · ")}</span>${why(sc, t)}<span class="acts">${merge}<button class="b-diff" data-diff aria-expanded="false">${esc(t.showChanges)}</button>${askButton(group, t)}${sortButtons(t)}</span>` +
     `<div class="diff" hidden></div></li>`;
 }
 
 function cardItem(c: CardRow, t: Dict, u: Turn, now: number): string {
   const sc = scoreOf({ isPr: !!c.is_pr, labels: labelsOf(c.labels), ...u, createdAt: c.created_at, now });
   return `<li data-k="${esc(keyOf(c))}" data-f="other" data-m="${markFrom(c.labels)}" data-w="${modeOf(!!c.is_pr, labelsOf(c.labels))}" data-pr="${c.is_pr ? 1 : 0}" data-repo="${esc(`${c.owner}/${c.repo}`)}"${turnData(u)} data-p="${sc.points}" data-s="${esc(findText(c.repo, c.number, c.title, c.labels))}" data-v="${version(c, [c.kind, c.can_close])}"><span class="rr">${turnTags(u, t)}<span class="tag">${esc(t.kind[c.kind] ?? c.kind)}</span>${esc(c.repo)} #${c.number}</span>` +
-    `${link(c.host, c.url, c.title)}${why(sc, t)}<span class="acts">${closeButtons(c, t)}${sortButtons(t)}</span></li>`;
+    `${link(c.host, c.url, c.title)}${why(sc, t)}<span class="acts">${closeButtons(c, t)}${askButton(c.kind === "decision" || c.kind === "human" ? c.kind : "issue", t)}${sortButtons(t)}</span></li>`;
 }
 
 export type HomeData = { login: string; uid: number; urgent?: string[]; now?: number; rev?: number | null; theme?: Theme; groups: Record<Group, PrRow[]>; cards: CardRow[] };
@@ -356,6 +359,11 @@ document.addEventListener("click",async e=>{const a=e.target.closest("a[data-the
 document.documentElement.dataset.theme=a.dataset.themeTo;document.querySelectorAll("a[data-theme-to]").forEach(x=>{if(x===a)x.setAttribute("aria-current","true");else x.removeAttribute("aria-current")});
 // The answer sets the cookie and points at the page, which is already here.
 try{await fetch(a.href,{redirect:"manual"})}catch(_){say(S.failed,true)}});
+// Only copies: sente never starts an AI by itself.
+document.addEventListener("click",async e=>{const b=e.target.closest("button[data-ask]");if(!b)return;const li=b.closest("li"),a=li.querySelector(".rt"),n=li.dataset.k.split("#")[1];
+const put={"\u0001":li.dataset.repo,"\u0002":li.dataset.pr==="1"?S.askPr:S.askIssue,"\u0003":n,"\u0004":a.textContent};
+const text=S.askHead.replace(/[\u0001-\u0004]/g,c=>put[c])+"\\n"+(a.href?a.href+"\\n":"")+"\\n"+S.askAi[b.dataset.ask];
+try{await navigator.clipboard.writeText(text);say(S.copied)}catch(_){say(S.copyFailed,true)}});
 const diffs=new WeakMap();
 const showDiff=async(b,li)=>{const box=li.querySelector(".diff");if(!box)return;
 if(!box.hidden){box.hidden=true;b.textContent=S.show;b.setAttribute("aria-expanded","false");return}
