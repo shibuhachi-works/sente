@@ -141,13 +141,12 @@ jobs:
             if (body.includes(START) && body.includes(END)) {
               body = body.slice(0, body.indexOf(START)) + table + body.slice(body.indexOf(END) + END.length);
             } else if (/^## 見た目の差分[ \t]*$/m.test(body)) {
-              // Replace what the section said (for example "撮れず: ...") up to the next heading or the footer.
-              const m = /^## 見た目の差分[ \t]*$/m.exec(body);
-              const start = m.index + m[0].length;
-              const rest = body.slice(start);
-              const next = rest.search(/^(## |🤖 )/m);
-              const end = next === -1 ? body.length : start + next;
-              body = body.slice(0, start) + "\n" + table + "\n\n" + body.slice(end);
+              // Replace what the section said (for example "撮れず: ...") up to the next heading or the footer line.
+              const lines = body.split(/\r?\n/);
+              const at = lines.findIndex((l) => /^## 見た目の差分[ \t]*$/.test(l));
+              let end = at + 1;
+              while (end < lines.length && !lines[end].startsWith("## ") && !lines[end].includes("Generated with")) end++;
+              body = [...lines.slice(0, at + 1), table, "", ...lines.slice(end)].join("\n");
             } else {
               body = body.trimEnd() + "\n\n## 見た目の差分\n" + table + "\n";
             }
