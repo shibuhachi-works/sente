@@ -1,6 +1,6 @@
 // The page itself: layout, styles and the small script. Pure functions over plain data, so they can be tested
 // and rendered to a file without a Worker. Navy and orange,
-// rounded cards, large buttons, light and dark following the system.
+// rounded cards, large buttons, light and dark following the system unless the person chose one.
 
 import { LABELS, markOf, type Mark } from "./labels.ts";
 import { DICT, type Dict, LANG_NAME, LANGS, type Lang } from "./i18n.ts";
@@ -10,23 +10,29 @@ import { reasons, type Score, scoreOf } from "./score.ts";
 
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
+export const THEMES = ["auto", "light", "dark"] as const;
+/** Light, dark, or (auto) whichever the device uses. */
+export type Theme = (typeof THEMES)[number];
+export const isTheme = (x: unknown): x is Theme => THEMES.includes(x as Theme);
+
 export type CardRow = { host: string; owner: string; repo: string; number: number; is_pr: number; title: string; url: string; labels: string; kind: string; can_close?: number; created_at?: string; assignees?: string | null };
 
 const CSS = `:root{color-scheme:light dark;--bg:light-dark(#eef3f8,#0b1520);--card:light-dark(#fff,#13263a);--ink:light-dark(#163049,#e4edf6);
 --mut:light-dark(#6b7f93,#94a8bc);--line:light-dark(#d6e1ec,#24405c);--navy:light-dark(#163e64,#2b5d8f);--org:light-dark(#e8743b,#f08a55);
 --sky:light-dark(#dcebf8,#1c3b5a);--skyink:light-dark(#1f5582,#bcd9f2);--cream:light-dark(#fdf0dc,#3d2f1a);--creamink:light-dark(#9a5b12,#f2c98c);
 --grey:light-dark(#edf0f3,#1e2b38);--greyink:light-dark(#5f6f7f,#a9b6c3);--ok:light-dark(#2f7d4f,#6fcf97);--okbg:light-dark(#e7f5ec,#12301f);
---red:light-dark(#c62828,#ff7a7a);--redbg:light-dark(#fdecec,#3a1717)}
+--red:light-dark(#c62828,#ff7a7a);--redbg:light-dark(#fdecec,#3a1717);--link:light-dark(#163e64,#a9cdf0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic",system-ui,sans-serif;padding-bottom:88px}
 a{color:inherit}button{font:inherit;color:inherit;cursor:pointer;transition:transform .08s,filter .12s}button:active{transform:scale(.96);filter:brightness(.9)}
 button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid var(--org);outline-offset:2px}
 .wrap{max-width:860px;margin:0 auto;padding:16px}
 .head{background:var(--navy);color:#fff;border-radius:22px;padding:20px 22px;display:flex;gap:18px;align-items:center}
-.badge{flex:none;width:88px;height:88px;border-radius:50%;background:var(--card);color:var(--navy);display:grid;place-content:center;border:4px solid rgba(255,255,255,.85);text-align:center;line-height:1}
+.badge{flex:none;width:88px;height:88px;border-radius:50%;background:var(--card);color:var(--link);display:grid;place-content:center;border:4px solid rgba(255,255,255,.85);text-align:center;line-height:1}
 .badge b{font-size:34px;font-weight:900;display:block}.badge small{font-size:11px;font-weight:700}
 .head h1{margin:0;font-size:clamp(24px,4.4vw,32px);line-height:1.2;font-weight:900}.head p{margin:4px 0 0;opacity:.85;font-size:14px}
-.links{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;font-size:14px}.links a{color:var(--navy);font-weight:700}.head .links a{color:#fff;opacity:.9;font-weight:400}
+.links{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;font-size:14px}.links a{color:var(--link);font-weight:700}.head .links a{color:#fff;opacity:.9;font-weight:400}
 .sec{margin-top:18px;background:var(--card);border:1px solid var(--line);border-radius:22px;padding:18px 20px}
 .sec.ready{border:2px solid var(--ok)}.sec.fix{border-inline-start:6px solid var(--red)}
 h2{font-size:19px;margin:0 0 6px;font-weight:900;display:flex;gap:8px;align-items:center}
@@ -49,7 +55,7 @@ dialog{border:0;border-radius:22px;padding:22px;background:var(--card);color:var
 dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weight:700}dialog small{color:var(--mut)}
 .dacts{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}.dacts button{min-height:48px;border-radius:14px;padding:0 18px;font-weight:900;border:2px solid var(--line);background:var(--card)}
 .dacts .b-merge{border-color:var(--org);background:var(--org);color:#fff}
-.land{text-align:center;padding:40px 20px}.land h1{font-size:40px;margin:0;font-weight:900;color:var(--navy)}
+.land{text-align:center;padding:40px 20px}.land h1{font-size:40px;margin:0;font-weight:900;color:var(--link)}
 .cta{display:inline-flex;align-items:center;min-height:52px;margin-top:18px;padding:0 24px;border-radius:14px;background:var(--org);color:#fff;font-weight:900;text-decoration:none;font-size:17px}
 .hmain{flex:1;min-width:0}
 .acct{position:relative;align-self:flex-start}.acct summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;padding:4px 10px 4px 4px;border-radius:999px;background:rgba(255,255,255,.12)}
@@ -57,15 +63,15 @@ dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weigh
 .acct img,.acct .ph{width:36px;height:36px;border-radius:50%;display:block}.acct .ph{background:var(--org);color:#fff;font-weight:900;display:grid;place-items:center}
 .acct .who{font-size:14px;font-weight:700;max-width:12em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .acct .menu{position:absolute;right:0;top:calc(100% + 8px);z-index:10;min-width:220px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;padding:12px;box-shadow:0 8px 24px rgba(0,0,0,.18);display:flex;flex-direction:column;gap:4px}
-.acct .menu a{color:var(--navy);font-weight:700;padding:8px 10px;border-radius:10px;text-decoration:none}.acct .menu a:hover{background:var(--line)}
+.acct .menu a{color:var(--link);font-weight:700;padding:8px 10px;border-radius:10px;text-decoration:none}.acct .menu a:hover{background:var(--line)}
 .acct .as{margin:0 0 6px;padding:0 10px 8px;border-bottom:1px solid var(--line);font-size:13px;opacity:.8;display:flex;flex-direction:column}.acct .as b{font-size:15px;opacity:1}
-.acct .ml{margin:6px 10px 0;font-size:12px;opacity:.7}.acct .langs{display:flex;gap:4px;flex-wrap:wrap;padding:0 4px}.acct .langs .cur{padding:8px 10px;font-weight:700;border-radius:10px;background:var(--line)}
-.acct .out{border-top:1px solid var(--line);border-radius:0 0 10px 10px;margin-top:6px;color:var(--bad,#c0392b)!important}
+.acct .ml{margin:6px 10px 0;font-size:12px;opacity:.7}.acct .langs{display:flex;gap:4px;flex-wrap:wrap;padding:0 4px}.acct .langs [aria-current]{padding:8px 10px;font-weight:700;border-radius:10px;background:var(--line)}
+.acct .out{border-top:1px solid var(--line);border-radius:0 0 10px 10px;margin-top:6px;color:var(--red)!important}
 .b-diff{background:transparent;color:var(--skyink)}
 .diff{grid-column:1/-1;margin-top:6px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;max-height:70vh;overflow:auto;border:1px solid var(--line);border-radius:12px}
 .diff .df{border-top:1px solid var(--line)}.diff .df:first-child{border-top:0}
 .diff .dh{position:sticky;top:0;background:var(--card);padding:6px 10px;font-weight:700;display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
-.diff .dh .a{color:#1a7f37}.diff .dh .d{color:#cf222e}.diff .dh .st{opacity:.7;font-weight:400}
+.diff .dh .a{color:var(--ok)}.diff .dh .d{color:var(--red)}.diff .dh .st{opacity:.7;font-weight:400}
 .diff pre{margin:0;padding:4px 0;white-space:pre;overflow-x:auto}.diff pre span{display:block;padding:0 10px;min-width:max-content}
 .diff .ad{background:light-dark(#e6ffec,#12361f)}.diff .dl{background:light-dark(#ffebe9,#3d1418)}.diff .hk{color:var(--mut);background:light-dark(#f1f6fb,#10202f)}
 .diff .nt{padding:6px 10px;color:var(--mut);font-family:inherit}
@@ -108,19 +114,22 @@ function langLinks(lang: Lang): string {
 /** Links that leave sente open in a new tab, without telling the new page where it came from. */
 const EXT = `target="_blank" rel="noopener noreferrer"`;
 
-/** The account menu at the top right: picture and name, and inside it the language and signing out. A plain
+/** The account menu at the top right: picture and name, and inside it the language, the colours and signing out. A plain
  *  <details>, so it opens without the script; the script only closes it on a click elsewhere or Escape. */
-function accountMenu(lang: Lang, login: string, uid: number): string {
+function accountMenu(lang: Lang, login: string, uid: number, theme: Theme): string {
   const t = DICT[lang];
   const pic = Number.isSafeInteger(uid) && uid > 0 ? `https://avatars.githubusercontent.com/u/${uid}?s=80` : "";
   const img = pic ? `<img src="${pic}" alt="" width="36" height="36">` : `<span class="ph">${esc(login.slice(0, 1).toUpperCase())}</span>`;
   const langs = LANGS.map((l) => l === lang
     ? `<span class="cur" lang="${l}" aria-current="true">${esc(LANG_NAME[l])}</span>`
     : `<a href="/lang?to=${l}" lang="${l}">${esc(LANG_NAME[l])}</a>`).join("");
+  // Plain links too: the script changes the colours in place, and without it the page is loaded again.
+  const themes = THEMES.map((x) => `<a href="/theme?to=${x}" data-theme-to="${x}"${x === theme ? ' aria-current="true"' : ""}>${esc(t.themes[x])}</a>`).join("");
   return `<details class="acct"><summary aria-label="${esc(t.account)}">${img}<span class="who">${esc(login)}</span></summary>` +
     `<div class="menu"><p class="as">${esc(t.signedInAs)}<b>${esc(login)}</b></p>` +
     `<a href="https://github.com/${encodeURIComponent(login)}" ${EXT}>${esc(t.githubProfile)}</a>` +
     `<p class="ml">${esc(t.language)}</p><div class="langs">${langs}</div>` +
+    `<p class="ml">${esc(t.theme)}</p><div class="langs">${themes}</div>` +
     `<a class="out" href="/auth/logout">${esc(t.signOut)}</a></div></details>`;
 }
 
@@ -128,9 +137,9 @@ function accountMenu(lang: Lang, login: string, uid: number): string {
 export const previewNote = (lang: Lang): string => `<p class="pvw">${esc(DICT[lang].previewNote)}</p>`;
 
 /** The whole document around a body. */
-export function layout(lang: Lang, body: string, sourceUrl: string): string {
+export function layout(lang: Lang, body: string, sourceUrl: string, theme: Theme = "auto"): string {
   const t = DICT[lang];
-  return `<!doctype html><html lang="${lang}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+  return `<!doctype html><html lang="${lang}"${theme === "auto" ? "" : ` data-theme="${theme}"`}><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
     `<title>sente</title><style>${CSS}</style><body><div class="wrap">${body}` +
     // AGPL-3.0 section 13: users interacting over a network get a way to the source.
     `<p class="foot"><a href="${esc(sourceUrl)}" ${EXT}>${esc(t.source)}</a> (AGPL-3.0)</p></div></body></html>`;
@@ -226,7 +235,7 @@ function cardItem(c: CardRow, t: Dict, u: Turn, now: number): string {
     `${link(c.host, c.url, c.title)}${why(sc, t)}<span class="acts">${closeButtons(c, t)}${sortButtons(t)}</span></li>`;
 }
 
-export type HomeData = { login: string; uid: number; urgent?: string[]; now?: number; rev?: number | null; groups: Record<Group, PrRow[]>; cards: CardRow[] };
+export type HomeData = { login: string; uid: number; urgent?: string[]; now?: number; rev?: number | null; theme?: Theme; groups: Record<Group, PrRow[]>; cards: CardRow[] };
 
 /** The signed-in page: ready PRs first and largest, then the PRs that need something, then the other cards. */
 export function homeBody(lang: Lang, d: HomeData): string {
@@ -236,7 +245,7 @@ export function homeBody(lang: Lang, d: HomeData): string {
   const tu = (x: { labels: string; assignees?: string | null; reviewers?: string | null }) => turnOf(x, d.login, urg);
   const prCount = d.groups.ready.length + d.groups.fix.length + d.groups.waiting.length;
   const head = `<header class="head"><div class="badge"><b id="readyn">${d.groups.ready.filter((r) => markFrom(r.labels) === "todo").length}</b><small>${esc(t.readyBadge)}</small></div>` +
-    `<div class="hmain"><h1>${esc(t.today)}</h1><p>${esc(t.summary(prCount, d.cards.length))}</p></div>${accountMenu(lang, d.login, d.uid)}</header>`;
+    `<div class="hmain"><h1>${esc(t.today)}</h1><p>${esc(t.summary(prCount, d.cards.length))}</p></div>${accountMenu(lang, d.login, d.uid, d.theme ?? "auto")}</header>`;
   const groups = (["ready", "fix", "waiting"] as Group[]).filter((g) => d.groups[g].length)
     .map((g) => `<section class="sec ${g}"><h2>${esc(titles[g])} <span class="n">${d.groups[g].length}</span></h2>` +
       `<ul>${turnFirst(d.groups[g], tu).map((r) => prItem(r, g, t, tu(r), now)).join("")}</ul></section>`).join("");
@@ -335,6 +344,10 @@ document.addEventListener("click",e=>{const b=e.target.closest("[data-mode]");if
 const acct=document.querySelector("details.acct");
 document.addEventListener("click",e=>{if(acct&&acct.open&&!acct.contains(e.target))acct.open=false});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&acct&&acct.open){acct.open=false;acct.querySelector("summary").focus()}});
+document.addEventListener("click",async e=>{const a=e.target.closest("a[data-theme-to]");if(!a||e.metaKey||e.ctrlKey||e.shiftKey)return;e.preventDefault();
+document.documentElement.dataset.theme=a.dataset.themeTo;document.querySelectorAll("a[data-theme-to]").forEach(x=>{if(x===a)x.setAttribute("aria-current","true");else x.removeAttribute("aria-current")});
+// The answer sets the cookie and points at the page, which is already here.
+try{await fetch(a.href,{redirect:"manual"})}catch(_){say(S.failed,true)}});
 const diffs=new WeakMap();
 const showDiff=async(b,li)=>{const box=li.querySelector(".diff");if(!box)return;
 if(!box.hidden){box.hidden=true;b.textContent=S.show;b.setAttribute("aria-expanded","false");return}
