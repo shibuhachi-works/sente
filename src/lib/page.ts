@@ -13,6 +13,7 @@ export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", 
 export const THEMES = ["auto", "light", "dark"] as const;
 /** Light, dark, or (auto) whichever the device uses. */
 export type Theme = (typeof THEMES)[number];
+const THEME_ICON: Record<Theme, string> = { auto: "🌗", light: "☀️", dark: "🌙" };
 export const isTheme = (x: unknown): x is Theme => THEMES.includes(x as Theme);
 
 export type CardRow = { host: string; owner: string; repo: string; number: number; is_pr: number; title: string; url: string; labels: string; kind: string; can_close?: number; created_at?: string; assignees?: string | null };
@@ -124,7 +125,7 @@ function accountMenu(lang: Lang, login: string, uid: number, theme: Theme): stri
     ? `<span class="cur" lang="${l}" aria-current="true">${esc(LANG_NAME[l])}</span>`
     : `<a href="/lang?to=${l}" lang="${l}">${esc(LANG_NAME[l])}</a>`).join("");
   // Plain links too: the script changes the colours in place, and without it the page is loaded again.
-  const themes = THEMES.map((x) => `<a href="/theme?to=${x}" data-theme-to="${x}"${x === theme ? ' aria-current="true"' : ""}>${esc(t.themes[x])}</a>`).join("");
+  const themes = THEMES.map((x) => `<a href="/theme?to=${x}" data-theme-to="${x}"${x === theme ? ' aria-current="true"' : ""}><span aria-hidden="true">${THEME_ICON[x]}</span> ${esc(t.themes[x])}</a>`).join("");
   return `<details class="acct"><summary aria-label="${esc(t.account)}">${img}<span class="who">${esc(login)}</span></summary>` +
     `<div class="menu"><p class="as">${esc(t.signedInAs)}<b>${esc(login)}</b></p>` +
     `<a href="https://github.com/${encodeURIComponent(login)}" ${EXT}>${esc(t.githubProfile)}</a>` +
