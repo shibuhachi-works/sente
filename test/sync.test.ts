@@ -49,7 +49,7 @@ function fakeGitHub(n: number) {
   let tick = 0;
   // Each closure gets its own second, so the update times are distinct and in order.
   const stamp = () => new Date(Date.now() + 1000 + 1000 * tick++).toISOString().replace(/\.\d+Z$/, "Z");
-  return { close: (x: number) => closed.set(x, stamp()), reopen: (x: number) => closed.delete(x) };
+  return { close: (x: number) => closed.set(x, stamp()), closeAt: (x: number, at: string) => closed.set(x, at), reopen: (x: number) => closed.delete(x) };
 }
 
 function setup() {
@@ -360,4 +360,34 @@ test("a repo bigger than one page changes only the cards that differ when the st
   await syncUser(env, 1, new Budget(45));
   assert.deepEqual((db.prepare("SELECT n FROM seen").all() as { n: number }[]).map((r) => r.n), [7]);
   assert.equal(numbers().length, 150);
+});
+
+test("more than a page of closures in the same second are all taken out before the swap", async () => {
+  const { env, numbers } = setup();
+  const gh = fakeGitHub(350);
+  // Token, repo list, pages 1 to 3, then the budget runs out.
+  assert.equal((await syncUser(env, 1, new Budget(5))).done, false);
+  const second = new Date(Date.now() + 5000).toISOString().replace(/\.\d+Z$/, "Z");
+  for (let x = 1; x <= 250; x++) gh.closeAt(x, second);
+  let done = false;
+  for (let i = 0; i < 5 && !done; i++) done = (await syncUser(env, 1, new Budget(12))).done;
+  assert.equal(done, true);
+  assert.deepEqual(numbers(), Array.from({ length: 100 }, (_, k) => 251 + k));
+});
+
+test("a closure's deletion and its count are saved together or not at all", async () => {
+  const { db, env } = setup();
+  const gh = fakeGitHub(350);
+  assert.equal((await syncUser(env, 1, new Budget(5))).done, false);
+  gh.close(1); gh.close(2);
+  const staged = () => (db.prepare("SELECT COUNT(*) AS n FROM cards_stage").get() as { n: number }).n;
+  const shift = () => (db.prepare("SELECT closed_shift AS n FROM repos").get() as { n: number }).n;
+  const before = staged();
+  // Stop at every possible D1 allowance: whatever was cut off, the rows taken out always match the count.
+  for (let left = 1; left < 30; left++) {
+    await syncUser(env, 1, new Budget(4), new Budget(left));
+    assert.equal(before - staged(), shift(), `allowance ${left}`);
+    if (shift()) break;
+  }
+  assert.equal(shift(), 2);
 });

@@ -130,6 +130,7 @@ async function preview(req: Request, env: Env, path: string): Promise<Response> 
   }
   // Always "something changed", so the notice can be seen a minute after opening the page.
   if (at === "GET /api/rev") return Response.json({ rev: -1 }, { headers: { "cache-control": "no-store" } });
+  if (at === "POST /api/refresh") return Response.json({ ok: true, done: true });
   if (at === "GET /auth/login") return new Response(null, { status: 302, headers: { location: "/" } });
   if (at === "GET /auth/logout") return html(langOf(req), previewNote(langOf(req)) + landing(langOf(req)), themeOf(req));
   if (at === "POST /api/mark" || at === "POST /api/close" || at === "POST /api/merge") return sampleAction(req);
@@ -180,6 +181,36 @@ async function mark(req: Request, env: Env, s: Session): Promise<Response> {
     env.DB.prepare("INSERT INTO history (user_id, host, owner, repo, number, action) VALUES (?, ?, ?, ?, ?, ?)").bind(s.uid, host, owner, repo, Number(num), mark as string),
   ]);
   return Response.json({ ok: true });
+}
+
+/** Read this user's repos from GitHub now, when they press the button. At most once a minute per person, counted from
+ *  the last sync of any kind: one run makes at most 45 requests, so this stays well under GitHub's hourly limit. */
+async function refresh(req: Request, env: Env, s: Session): Promise<Response> {
+  if (req.headers.get("x-sente") !== "1") return new Response("forbidden", { status: 403 });
+  if (await needsSignIn(env, s.uid)) return new Response("sign in again", { status: 401 });
+  // Checked and taken in one statement, so two presses at once cannot both go through.
+  const r = await env.DB.prepare(
+    "UPDATE users SET sync_tried_at = datetime('now') WHERE id = ? AND (sync_tried_at IS NULL OR sync_tried_at <= datetime('now', '-60 seconds'))",
+  ).bind(s.uid).run();
+  if (!r.meta.changes) return new Response("updated less than a minute ago", { status: 429 });
+  try {
+    const { done } = await syncUser(env, s.uid, budgetOf(env), dbBudgetOf(env, 3), 1);
+    return Response.json({ ok: true, done: done && !(await prsLeft(env, s.uid)) });
+  } catch (e) {
+    console.error("refresh", e instanceof Error ? e.message : "failed");
+    return new Response("GitHub could not be read", { status: 502 });
+  }
+}
+
+/** Whether any open PR's state was not read in the last minute. One run reads only a few PRs, and the card scan can
+ *  bring in new ones after that, so a finished scan alone does not mean everything is up to date. */
+async function prsLeft(env: Env, uid: number): Promise<boolean> {
+  return !!(await env.DB.prepare(
+    "SELECT 1 AS n FROM cards c JOIN repos r ON r.user_id = c.user_id AND r.host = c.host AND r.owner = c.owner AND r.name = c.repo " +
+    "JOIN installations i ON i.user_id = r.user_id AND i.installation_id = r.installation_id " +
+    "LEFT JOIN pr_status p ON p.user_id = c.user_id AND p.host = c.host AND p.owner = c.owner AND p.repo = c.repo AND p.number = c.number " +
+    `WHERE c.user_id = ? AND c.host = ? AND c.is_pr = 1 AND ${FRESH} AND (p.checked_at IS NULL OR p.checked_at < datetime('now', '-1 minutes')) LIMIT 1`,
+  ).bind(uid, GITHUB).first());
 }
 
 /** Close one of this user's open issues as done or won't do, only when they press its button on the page.
@@ -383,7 +414,7 @@ export async function saveAccess(env: Env, uid: number, installations: Access[])
   await env.DB.batch(stmts);
 }
 
-export async function syncUser(rawEnv: Env, uid: number, budget: Budget, dbBudget: Budget = dbBudgetOf(rawEnv)): Promise<{ synced: number; done: boolean }> {
+export async function syncUser(rawEnv: Env, uid: number, budget: Budget, dbBudget: Budget = dbBudgetOf(rawEnv), prMinutes = PR_STATE_MINUTES): Promise<{ synced: number; done: boolean }> {
   const env = { ...rawEnv, DB: meteredDB(rawEnv.DB, dbBudget) };
   let synced = 0;
   try {
@@ -398,7 +429,7 @@ export async function syncUser(rawEnv: Env, uid: number, budget: Budget, dbBudge
       const token = await installationToken(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY, inst, budget);
       await dropLeftRepos(env, uid, inst, await installationRepos(token, budget));
       // PR states get up to half of what is left, so they move forward even when cards take the rest.
-      await refreshPrStates(env, uid, token, inst, budget, Math.floor(budget.left / 2));
+      await refreshPrStates(env, uid, token, inst, budget, Math.floor(budget.left / 2), prMinutes);
       const order = await env.DB.prepare(
         "SELECT owner, name, scan_started_at, next_page FROM repos WHERE user_id = ? AND host = ? AND installation_id = ? ORDER BY scan_started_at IS NULL, synced_at IS NOT NULL, synced_at",
       ).bind(uid, GITHUB, inst).all<Repo & { scan_started_at: string | null; next_page: number | null }>();
@@ -505,24 +536,31 @@ async function syncRepo(env: Env, uid: number, token: string, repo: Repo, scanSt
   }
 }
 
-/** Take items closed since `since` out of the staged copy, one page at a time. After each page the progress is
- *  saved: scan_started_at moves up to the last item's update time, and closed_shift counts the staged rows taken
- *  out, so many closures are worked through across runs instead of starting over each time. */
+/** Take items closed since `since` out of the staged copy, one page at a time. Each page's deletions and its
+ *  progress are saved together: scan_started_at moves up to the last item's update time, and closed_shift counts the
+ *  staged rows taken out, so many closures are worked through across runs instead of starting over each time.
+ *  Returns only when every closure has been handled; otherwise it throws BudgetExhausted and the swap waits. */
 async function dropClosed(env: Env, uid: number, token: string, repo: Repo, since: string, budget: Budget): Promise<void> {
   const where = [uid, GITHUB, repo.owner, repo.name] as const;
   let mark = since;
+  // Usually page 1, because the mark moves instead. Only when a whole page shares the mark's second (a bulk close)
+  // can the mark not move, and then the next page of that same second is read.
+  let page = 1;
   for (;;) {
-    const items = await closedPage(token, repo, mark, 1, budget); // always page 1: the mark moves instead
+    const items = await closedPage(token, repo, mark, page, budget);
     const fresh = items.filter((i) => (i.updated_at ?? mark) >= mark);
     if (!fresh.length) return;
     const last = fresh[fresh.length - 1].updated_at ?? mark;
-    const res = await env.DB.batch([
-      ...fresh.map((i) => env.DB.prepare("DELETE FROM cards_stage WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(...where, i.number)),
+    const numbers = JSON.stringify(fresh.map((i) => i.number));
+    const staged = "user_id = ?1 AND host = ?2 AND owner = ?3 AND repo = ?4 AND number IN (SELECT value FROM json_each(?5))";
+    await env.DB.batch([
+      // Counted before the rows go, in the same transaction, so neither can be saved without the other.
+      env.DB.prepare(`UPDATE repos SET scan_started_at = ?6, closed_shift = closed_shift + (SELECT COUNT(*) FROM cards_stage WHERE ${staged}) ` +
+        "WHERE user_id = ?1 AND host = ?2 AND owner = ?3 AND name = ?4").bind(...where, numbers, last),
+      env.DB.prepare(`DELETE FROM cards_stage WHERE ${staged}`).bind(...where, numbers),
     ]);
-    const dropped = (res as unknown as { meta?: { changes?: number } }[]).reduce((sum, r) => sum + (r?.meta?.changes ?? 0), 0);
-    await env.DB.prepare("UPDATE repos SET scan_started_at = ?, closed_shift = closed_shift + ? WHERE user_id = ? AND host = ? AND owner = ? AND name = ?").bind(last, dropped, ...where).run();
     if (items.length < PAGE) return;
-    if (last === mark) return; // a full page all updated in the same second; the next scan picks up the rest
+    page = last === mark ? page + 1 : 1;
     mark = last;
   }
 }
@@ -531,16 +569,16 @@ async function dropClosed(env: Env, uid: number, token: string, repo: Repo, sinc
 const PR_STATE_MINUTES = 10;
 const PR_STATE_COST = 5; // requests per PR: the PR, check runs, commit statuses, reviews, the bot's comments
 
-/** Read the state of open PRs whose copy is missing or older than PR_STATE_MINUTES, oldest first, using at most
+/** Read the state of open PRs whose copy is missing or older than `minutes`, oldest first, using at most
  *  `max` requests. States are written once at the end; a run cut short still saves what it read. */
-async function refreshPrStates(env: Env, uid: number, token: string, inst: number, budget: Budget, max: number): Promise<void> {
+async function refreshPrStates(env: Env, uid: number, token: string, inst: number, budget: Budget, max: number, minutes: number): Promise<void> {
   const n = Math.floor(Math.min(max, budget.left) / PR_STATE_COST);
   if (n <= 0) return;
   const due = await env.DB.prepare(
     "SELECT c.owner, c.repo, c.number FROM cards c " +
     "JOIN repos r ON r.user_id = c.user_id AND r.host = c.host AND r.owner = c.owner AND r.name = c.repo " +
     "LEFT JOIN pr_status p ON p.user_id = c.user_id AND p.host = c.host AND p.owner = c.owner AND p.repo = c.repo AND p.number = c.number " +
-    `WHERE c.user_id = ? AND c.host = ? AND c.is_pr = 1 AND r.installation_id = ? AND (p.checked_at IS NULL OR p.checked_at < datetime('now', '-${PR_STATE_MINUTES} minutes')) ` +
+    `WHERE c.user_id = ? AND c.host = ? AND c.is_pr = 1 AND r.installation_id = ? AND (p.checked_at IS NULL OR p.checked_at < datetime('now', '-${minutes} minutes')) ` +
     "ORDER BY p.checked_at IS NOT NULL, p.checked_at LIMIT ?",
   ).bind(uid, GITHUB, inst, n).all<{ owner: string; repo: string; number: number }>();
   const stmts: D1PreparedStatement[] = [];
@@ -709,6 +747,10 @@ export default {
     if (req.method === "GET" && url.pathname === "/api/rev") {
       if (!s) return new Response("sign in first", { status: 401 });
       return Response.json({ rev: await revOf(env, s.uid) }, { headers: { "cache-control": "no-store" } });
+    }
+    if (req.method === "POST" && url.pathname === "/api/refresh") {
+      if (!s) return new Response("sign in first", { status: 401 });
+      return refresh(req, env, s);
     }
     if (req.method === "POST" && url.pathname === "/api/mark") {
       if (!s) return new Response("sign in first", { status: 401 });
