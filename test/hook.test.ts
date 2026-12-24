@@ -128,19 +128,27 @@ test("readEvent: only the review bot's comments on an open PR count, and nothing
   for (const x of [null, "x", {}, { action: "opened" }]) assert.equal(readEvent("issues", x), null);
 });
 
-test("a button's answer says how far it moved the number, and /api/rev gives it to its owner only", async () => {
+test("/api/rev gives the number to its owner only", async () => {
   const { send, env, rev } = setup();
   await send("issues", { ...at, action: "opened", issue: issue(5) });
   const cookie = "sente=" + await signSession("s", { uid: 1, login: "me", exp: Date.now() + 1e6 });
-  const call = (path: string, o: RequestInit = {}, h: Record<string, string> = { cookie }) => worker.fetch(new Request("https://s.example" + path, { ...o, headers: { "x-sente": "1", ...h } }) as never, env, {} as never);
-  globalThis.fetch = (async (u: unknown, i?: RequestInit) => String(u).endsWith("/access_tokens") ? Response.json({ token: "t" }) : i?.method === "DELETE" ? new Response(null, { status: 204 }) : Response.json([])) as typeof fetch;
-  const before = rev();
-  const r = await (await call("/api/mark", { method: "POST", body: JSON.stringify({ key: "github:me/app#5", mark: "hold" }) })).json() as { ok: boolean; own: number };
-  assert.deepEqual(r, { ok: true, own: 1 });
-  assert.equal(rev(), before + 1);
-  assert.deepEqual(await (await call("/api/rev")).json(), { rev: rev() });
-  assert.equal((await call("/api/rev", {}, {})).status, 401);
-  // GitHub's echo of the same change is not news.
-  await send("issues", { ...at, action: "labeled", issue: issue(5, { labels: [{ name: "cc-hold" }] }) });
-  assert.equal(rev(), before + 1);
+  const call = (h: Record<string, string>) => worker.fetch(new Request("https://s.example/api/rev", { headers: h }) as never, env, {} as never);
+  assert.equal(rev(), 1);
+  assert.deepEqual(await (await call({ cookie })).json(), { rev: 1 });
+  assert.equal((await call({})).status, 401);
+});
+
+test("a card's version ignores sente's own labels and label order, and moves with anything else shown", async () => {
+  const { send, env } = setup();
+  const cookie = "sente=" + await signSession("s", { uid: 1, login: "me", exp: Date.now() + 1e6 });
+  const v = async (o: object) => {
+    await send("issues", { ...at, action: "edited", issue: issue(5, o) });
+    const t = await (await worker.fetch(new Request("https://s.example/", { headers: { cookie } }) as never, env, {} as never)).text();
+    return /data-v="([^"]+)"/.exec(t)?.[1];
+  };
+  const base = await v({ labels: [{ name: "a" }, { name: "b" }] });
+  assert.ok(base);
+  assert.equal(await v({ labels: [{ name: "b" }, { name: "cc-hold" }, { name: "cc-wait" }, { name: "a" }] }), base);
+  assert.notEqual(await v({ labels: [{ name: "a" }] }), base);
+  assert.notEqual(await v({ title: "New", labels: [{ name: "a" }, { name: "b" }] }), base);
 });

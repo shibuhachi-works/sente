@@ -86,7 +86,7 @@ test("homeBody: filter bar with kind chips, search, PR/issue and repo choices", 
   assert.ok(out.includes('role="search"'));
   assert.ok(out.includes('data-ff="" aria-pressed="true"'));
   assert.ok(out.includes('id="fq"') && out.includes('id="fpr"') && out.includes('id="frepo"'));
-  assert.ok(/<li data-k="[^"]+" data-f="(ready|fix|waiting)" data-m="todo" data-w="(judge|work)" data-pr="1" data-repo="[^"]+" data-u="0" data-y="0" data-p="\d+" data-s="[^"]+">/.test(out));
+  assert.ok(/<li data-k="[^"]+" data-f="(ready|fix|waiting)" data-m="todo" data-w="(judge|work)" data-pr="1" data-repo="[^"]+" data-u="0" data-y="0" data-p="\d+" data-s="[^"]+" data-v="[0-9a-z]+">/.test(out));
 });
 
 test("homeBody: search text is escaped and lower-cased", () => {

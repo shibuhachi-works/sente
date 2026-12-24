@@ -2,7 +2,7 @@
 // and rendered to a file without a Worker. Navy and orange,
 // rounded cards, large buttons, light and dark following the system.
 
-import { markOf, type Mark } from "./labels.ts";
+import { LABELS, markOf, type Mark } from "./labels.ts";
 import { DICT, type Dict, LANG_NAME, LANGS, type Lang } from "./i18n.ts";
 import { facts, type Group, type Mode, modeOf, type PrRow } from "./prlist.ts";
 import { safeUrl } from "./hosts.ts";
@@ -195,6 +195,16 @@ function findText(repo: string, number: number, title: string, labels: string): 
   return `${repo} #${number} ${title} ${ls.join(" ")}`.toLowerCase();
 }
 
+/** A short mark of everything else a card shows, so the script can tell whether the card on screen is still right.
+ *  sente's own labels are left out (data-m holds the sorting), and so is anything that changes only with time. */
+function version(x: { title: string; labels: string; assignees?: string | null }, more: unknown[]): string {
+  const ours = Object.values(LABELS) as string[];
+  const s = JSON.stringify([x.title, labelsOf(x.labels).filter((l) => !ours.includes(l)).sort(), x.assignees || "[]", ...more]);
+  let h = 7;
+  for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+
 /** The reasons a card comes early; shown only when cards are gone through one by one. */
 const why = (s: Score, t: Dict) => { const w = reasons(s, t); return w.length ? `<span class="why">${w.map((x) => `<span>${esc(x)}</span>`).join("")}</span>` : ""; };
 
@@ -204,7 +214,7 @@ function prItem(r: PrRow, group: Group, t: Dict, u: Turn, now: number): string {
   // commit it was shown for; the server refuses if the PR has moved on since.
   const merge = group === "ready" && r.can_merge && r.head_sha
     ? `<button class="b-merge" data-m="merge" data-sha="${esc(r.head_sha)}" data-t="${esc(`${r.repo} #${r.number}`)}">${esc(t.merge)}</button>` : "";
-  return `<li data-k="${esc(keyOf(r))}" data-f="${group}" data-m="${markFrom(r.labels)}" data-w="${modeOf(true, labelsOf(r.labels), group)}" data-pr="1" data-repo="${esc(`${r.owner}/${r.repo}`)}"${turnData(u)} data-p="${sc.points}" data-s="${esc(findText(r.repo, r.number, r.title, r.labels))}">` +
+  return `<li data-k="${esc(keyOf(r))}" data-f="${group}" data-m="${markFrom(r.labels)}" data-w="${modeOf(true, labelsOf(r.labels), group)}" data-pr="1" data-repo="${esc(`${r.owner}/${r.repo}`)}"${turnData(u)} data-p="${sc.points}" data-s="${esc(findText(r.repo, r.number, r.title, r.labels))}" data-v="${version(r, [r.can_merge, r.head_sha, r.merge_state, r.checks, r.review, r.review_comments, r.additions, r.deletions, r.changed_files, r.reviewers || "[]"])}">` +
     `<span class="rr">${turnTags(u, t)}${esc(r.repo)} #${r.number}</span>${link(r.host, r.url, r.title)}` +
     `<span class="rf">${facts(r, t).map(esc).join(" · ")}</span>${why(sc, t)}<span class="acts">${merge}<button class="b-diff" data-diff aria-expanded="false">${esc(t.showChanges)}</button>${sortButtons(t)}</span>` +
     `<div class="diff" hidden></div></li>`;
@@ -212,7 +222,7 @@ function prItem(r: PrRow, group: Group, t: Dict, u: Turn, now: number): string {
 
 function cardItem(c: CardRow, t: Dict, u: Turn, now: number): string {
   const sc = scoreOf({ isPr: !!c.is_pr, labels: labelsOf(c.labels), ...u, createdAt: c.created_at, now });
-  return `<li data-k="${esc(keyOf(c))}" data-f="other" data-m="${markFrom(c.labels)}" data-w="${modeOf(!!c.is_pr, labelsOf(c.labels))}" data-pr="${c.is_pr ? 1 : 0}" data-repo="${esc(`${c.owner}/${c.repo}`)}"${turnData(u)} data-p="${sc.points}" data-s="${esc(findText(c.repo, c.number, c.title, c.labels))}"><span class="rr">${turnTags(u, t)}<span class="tag">${esc(t.kind[c.kind] ?? c.kind)}</span>${esc(c.repo)} #${c.number}</span>` +
+  return `<li data-k="${esc(keyOf(c))}" data-f="other" data-m="${markFrom(c.labels)}" data-w="${modeOf(!!c.is_pr, labelsOf(c.labels))}" data-pr="${c.is_pr ? 1 : 0}" data-repo="${esc(`${c.owner}/${c.repo}`)}"${turnData(u)} data-p="${sc.points}" data-s="${esc(findText(c.repo, c.number, c.title, c.labels))}" data-v="${version(c, [c.kind, c.can_close])}"><span class="rr">${turnTags(u, t)}<span class="tag">${esc(t.kind[c.kind] ?? c.kind)}</span>${esc(c.repo)} #${c.number}</span>` +
     `${link(c.host, c.url, c.title)}${why(sc, t)}<span class="acts">${closeButtons(c, t)}${sortButtons(t)}</span></li>`;
 }
 
@@ -282,6 +292,7 @@ const y=document.getElementById("cfy"),n=document.getElementById("cfn");const do
 y.onclick=()=>done(true);n.onclick=()=>done(false);dlg.onclose=()=>done(false);dlg.showModal();y.focus()});
 let ff="",sg="todo",md="judge";try{if(localStorage.getItem("sente.mode")==="work")md="work"}catch(_){}
 let vw="one",pin="";try{if(localStorage.getItem("sente.view")==="list")vw="list"}catch(_){}
+let acts=0; // requests sent by buttons so far
 const putOff=new Set(); // cards put off with Later, in that order; they come after the rest until the page is reloaded
 const fq=document.getElementById("fq"),fpr=document.getElementById("fpr"),frepo=document.getElementById("frepo");
 const apply=()=>{const q=(fq&&fq.value||"").trim().toLowerCase(),pr=fpr?fpr.value:"",rp=frepo?frepo.value:"";const hits=[];const per={judge:0,work:0};
@@ -347,7 +358,7 @@ const send=async mk=>{let ok=false,why="";try{const r=mk==="merge"
 ?await fetch("/api/merge",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,sha:b.dataset.sha})})
 :mk==="close"?await fetch("/api/close",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,reason:b.dataset.r})})
 :await fetch("/api/mark",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,mark:mk})});
-ok=r.ok;if(!ok)why=await r.text();else{const d=await r.json().catch(()=>({}));if(typeof d.own==="number")rev+=d.own}}catch(_){}return[ok,why]};
+ok=r.ok;if(!ok)why=await r.text();}catch(_){}acts++;return[ok,why]};
 lock(true);const prev=li.dataset.m;const[ok,why]=await send(m);lock(false);
 if(!ok){say(why||S.failed,true);return}
 if(m==="merge"||m==="close"){li.remove();count();toCard();say(m==="merge"?S.merged:b.dataset.r==="completed"?S.closedDone:S.closedSkip);return}
@@ -357,11 +368,15 @@ say(S[m],false,async()=>{if(li.dataset.busy)return;lock(true);const[ok2,why2]=aw
 // The page draws every sorting; show only the chosen one (to do) and its counts from the start.
 ;
 // Anything new? Asked once a minute while the page is on screen, and on coming back to it. Reading it costs one row.
+// When the number moved, the fresh page is compared with this one card by card: the person's own buttons move it too,
+// and GitHub reports them back at any time, but then both show the same.
 const nw=document.getElementById("news");let rev=nw?Number(nw.dataset.rev):0,asked=Date.now(),busy=false;
-const news=async()=>{if(!nw||busy||document.hidden||!nw.firstChild.hidden||document.querySelector("li[data-busy]"))return;busy=true;asked=Date.now();const was=rev;
-try{const r=await fetch("/api/rev",{cache:"no-store"});if(r.ok){const d=await r.json();
-// A button pressed meanwhile moves the number itself, so an answer from before it says nothing.
-if(typeof d.rev==="number"&&rev===was&&!document.querySelector("li[data-busy]")&&d.rev!==rev)nw.firstChild.hidden=false}}catch(_){}busy=false};
+const shown=doc=>[...doc.querySelectorAll("li[data-k]")].map(li=>[li.dataset.k,li.dataset.m,li.dataset.v].join(" ")).sort().join("\\n");
+const news=async()=>{if(!nw||busy||document.hidden||!nw.firstChild.hidden||document.querySelector("li[data-busy]"))return;busy=true;asked=Date.now();const was=acts;
+try{const r=await fetch("/api/rev",{cache:"no-store"});const d=r.ok?await r.json():{};
+if(typeof d.rev==="number"&&d.rev!==rev){const p=await fetch("/",{cache:"no-store",headers:{"x-sente":"1"}});const doc=new DOMParser().parseFromString(p.ok?await p.text():"","text/html"),n=doc.getElementById("news");
+// A page read before a button's work was saved says nothing; the next round asks again.
+if(n&&acts===was&&!document.querySelector("li[data-busy]")){if(shown(doc)===shown(document))rev=Number(n.dataset.rev);else nw.firstChild.hidden=false}}}catch(_){}busy=false};
 if(nw){setInterval(news,60000);document.addEventListener("visibilitychange",()=>{if(Date.now()-asked>5000)news()});
 // Showing the changes redraws the page, but keeps the place: the card in view, cards put off, and the filters.
 nw.querySelector("button").onclick=()=>{const li=document.body.classList.contains("one")&&document.querySelector("li[data-k]:not([hidden])");
