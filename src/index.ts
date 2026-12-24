@@ -194,12 +194,23 @@ async function refresh(req: Request, env: Env, s: Session): Promise<Response> {
   ).bind(s.uid).run();
   if (!r.meta.changes) return new Response("updated less than a minute ago", { status: 429 });
   try {
-    const { done } = await syncUser(env, s.uid, budgetOf(env), dbBudgetOf(env, 2), 1);
-    return Response.json({ ok: true, done });
+    const { done } = await syncUser(env, s.uid, budgetOf(env), dbBudgetOf(env, 3), 1);
+    return Response.json({ ok: true, done: done && !(await prsLeft(env, s.uid)) });
   } catch (e) {
     console.error("refresh", e instanceof Error ? e.message : "failed");
     return new Response("GitHub could not be read", { status: 502 });
   }
+}
+
+/** Whether any open PR's state was not read in the last minute. One run reads only a few PRs, and the card scan can
+ *  bring in new ones after that, so a finished scan alone does not mean everything is up to date. */
+async function prsLeft(env: Env, uid: number): Promise<boolean> {
+  return !!(await env.DB.prepare(
+    "SELECT 1 AS n FROM cards c JOIN repos r ON r.user_id = c.user_id AND r.host = c.host AND r.owner = c.owner AND r.name = c.repo " +
+    "JOIN installations i ON i.user_id = r.user_id AND i.installation_id = r.installation_id " +
+    "LEFT JOIN pr_status p ON p.user_id = c.user_id AND p.host = c.host AND p.owner = c.owner AND p.repo = c.repo AND p.number = c.number " +
+    `WHERE c.user_id = ? AND c.host = ? AND c.is_pr = 1 AND ${FRESH} AND (p.checked_at IS NULL OR p.checked_at < datetime('now', '-1 minutes')) LIMIT 1`,
+  ).bind(uid, GITHUB).first());
 }
 
 /** Close one of this user's open issues as done or won't do, only when they press its button on the page.

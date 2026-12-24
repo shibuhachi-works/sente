@@ -20,18 +20,25 @@ function setup(checked = "datetime('now')") {
   db.exec(`INSERT INTO installations (user_id, installation_id, checked_at) VALUES (1, 9, ${checked}), (2, 8, datetime('now'))`);
   db.exec("INSERT INTO repos (user_id, owner, name, installation_id, can_write) VALUES (1, 'me', 'app', 9, 1), (2, 'other', 'x', 8, 1)");
   const calls: string[] = [];
+  const open = { prs: 0 }; // PRs open on GitHub, next to issue 5
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const p = new URL(String(input)).pathname; calls.push(p);
     if (p.endsWith("/access_tokens")) return Response.json({ token: "t" });
     if (p === "/installation/repositories") return Response.json({ repositories: [{ name: "app", owner: { login: "me" } }] });
-    return Response.json([{ number: 5, title: "New", html_url: "https://github.com/me/app/issues/5", created_at: "2026-01-01", labels: [] }]);
+    const pr = /\/pulls\/(\d+)$/.exec(p);
+    if (pr) return Response.json({ number: Number(pr[1]), head: { sha: "a" }, base: { ref: "main" }, mergeable_state: "clean", additions: 1, deletions: 0, changed_files: 1, requested_reviewers: [] });
+    if (p.endsWith("/check-runs")) return Response.json({ total_count: 0, check_runs: [] });
+    if (p.endsWith("/status")) return Response.json({ state: "success", total_count: 0, statuses: [] });
+    if (/\/(reviews|comments)$/.test(p)) return Response.json([]);
+    const prs = Array.from({ length: open.prs }, (_, i) => ({ number: 10 + i, title: "PR", html_url: "https://github.com/me/app/pull/" + (10 + i), created_at: "2026-01-02", labels: [], pull_request: {} }));
+    return Response.json([{ number: 5, title: "New", html_url: "https://github.com/me/app/issues/5", created_at: "2026-01-01", labels: [] }, ...prs]);
   }) as typeof fetch;
   const env = { DB, GITHUB_APP_ID: "1", GITHUB_APP_PRIVATE_KEY: pem, SESSION_SECRET: "s" } as never;
   const press = async (h: Record<string, string> = { "x-sente": "1" }, signedIn = true) => {
     const cookie = signedIn ? "sente=" + await signSession("s", { uid: 1, login: "me", exp: Date.now() + 1e6 }) : "";
     return worker.fetch(new Request("https://s.example/api/refresh", { method: "POST", headers: { cookie, ...h } }) as never, env, {} as never);
   };
-  return { db, press, calls };
+  return { db, press, calls, open };
 }
 
 test("the button reads the person's own repos at once, and not again within a minute", async () => {
@@ -54,4 +61,14 @@ test("the button needs a signed-in person, the page's own header and a recent re
   const old = setup("datetime('now', '-8 days')");
   assert.equal((await old.press()).status, 401);
   assert.deepEqual([...calls, ...old.calls], []);
+});
+
+test("the button says everything is up to date only once every open PR's state was read too", async () => {
+  const { db, press, open } = setup();
+  open.prs = 5;
+  const again = async () => { db.exec("UPDATE users SET sync_tried_at = NULL"); return (await (await press()).json() as { done: boolean }).done; };
+  const read = () => (db.prepare("SELECT COUNT(*) AS n FROM pr_status WHERE merge_state = 'clean'").get() as { n: number }).n;
+  assert.equal(await again(), false); assert.equal(read(), 0); // the scan has only just found the PRs
+  assert.equal(await again(), false); assert.equal(read(), 4);
+  assert.equal(await again(), true); assert.equal(read(), 5);
 });
