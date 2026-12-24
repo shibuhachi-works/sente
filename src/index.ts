@@ -101,17 +101,6 @@ async function revOf(env: Env, uid: number): Promise<number | null> {
   }
 }
 
-/** Run a button's writes and answer with how far they moved the change number, so the page that pressed it does not
- *  take its own change for news, while a change made by someone else in between still counts. */
-async function saveOwn(env: Env, uid: number, stmts: D1PreparedStatement[]): Promise<Response> {
-  const before = await revOf(env, uid);
-  if (before === null) { await env.DB.batch(stmts); return Response.json({ ok: true }); }
-  const read = () => env.DB.prepare("SELECT rev FROM users WHERE id = ?").bind(uid);
-  const res = (await env.DB.batch([read(), ...stmts, read()])) as { results?: { rev?: number }[] }[];
-  const own = (res[res.length - 1]?.results?.[0]?.rev ?? 0) - (res[0]?.results?.[0]?.rev ?? 0);
-  return Response.json({ ok: true, own });
-}
-
 async function home(env: Env, s: Session | null, lang: Lang): Promise<Response> {
   if (!s) return html(lang, landing(lang));
   if (await needsSignIn(env, s.uid)) return html(lang, signInAgain(lang));
@@ -133,7 +122,9 @@ async function preview(req: Request, env: Env, path: string): Promise<Response> 
   const at = `${req.method} ${path}`;
   if (at === "GET /") {
     await seedSamples(env.DB);
-    return home(env, { uid: SAMPLE_UID, login: SAMPLE_LOGIN, exp: 0 }, langOf(req));
+    const page = await home(env, { uid: SAMPLE_UID, login: SAMPLE_LOGIN, exp: 0 }, langOf(req));
+    // The script asked for the page to compare it: make one card differ, so the notice can be tried.
+    return req.headers.get("x-sente") === "1" ? new Response((await page.text()).replace('data-v="', 'data-v="x'), { headers: page.headers }) : page;
   }
   // Always "something changed", so the notice can be seen a minute after opening the page.
   if (at === "GET /api/rev") return Response.json({ rev: -1 }, { headers: { "cache-control": "no-store" } });
@@ -180,12 +171,13 @@ async function mark(req: Request, env: Env, s: Session): Promise<Response> {
   }
   const ours = Object.values(LABELS) as string[];
   const next = labels.filter((l) => !ours.includes(l)).concat(mark === "todo" ? [] : [LABELS[mark as "hold" | "wait"]]).sort();
-  return saveOwn(env, s.uid, [
+  await env.DB.batch([
     env.DB.prepare("UPDATE cards SET labels = ? WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(JSON.stringify(next), s.uid, host, owner, repo, Number(num)),
     // A scan under way may have staged this card already; keep the new mark there too so the swap does not undo it.
     env.DB.prepare("UPDATE cards_stage SET labels = ? WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(JSON.stringify(next), s.uid, host, owner, repo, Number(num)),
     env.DB.prepare("INSERT INTO history (user_id, host, owner, repo, number, action) VALUES (?, ?, ?, ?, ?, ?)").bind(s.uid, host, owner, repo, Number(num), mark as string),
   ]);
+  return Response.json({ ok: true });
 }
 
 /** Close one of this user's open issues as done or won't do, only when they press its button on the page.
@@ -218,11 +210,12 @@ async function close(req: Request, env: Env, s: Session): Promise<Response> {
     return new Response("GitHub did not close it", { status: 502 });
   }
   const where = [s.uid, host, owner, repo, n] as const;
-  return saveOwn(env, s.uid, [
+  await env.DB.batch([
     // Like a merge, the staged copy of a scan under way is left to that scan's own closed-item pass.
     env.DB.prepare("DELETE FROM cards WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(...where),
     env.DB.prepare("INSERT INTO history (user_id, host, owner, repo, number, action) VALUES (?, ?, ?, ?, ?, ?)").bind(...where, reason === "completed" ? "done" : "skip"),
   ]);
+  return Response.json({ ok: true });
 }
 
 /** The changed files of one of this user's open PRs, read from GitHub when they open its preview. Needs fresh
@@ -311,13 +304,14 @@ async function merge(req: Request, env: Env, s: Session): Promise<Response> {
     return new Response(e instanceof Error && e.message.startsWith("GitHub 409") ? "this pull request changed; reload the page" : "GitHub did not merge it", { status: 409 });
   }
   const where = [s.uid, host, owner, repo, n] as const;
-  return saveOwn(env, s.uid, [
+  await env.DB.batch([
     env.DB.prepare("DELETE FROM cards WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(...where),
     // The staged copy of a scan under way is left alone: the scan's own closed-item pass takes the merged PR out
     // and counts it, so the next page is still worked out right.
     env.DB.prepare("DELETE FROM pr_status WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(...where),
     env.DB.prepare("INSERT INTO history (user_id, host, owner, repo, number, action) VALUES (?, ?, ?, ?, ?, 'merge')").bind(...where),
   ]);
+  return Response.json({ ok: true });
 }
 
 /** Bring one user's cards closer to GitHub within a request budget.
