@@ -1,0 +1,155 @@
+# Before / after screenshots of the page on made-up cards, put in the pull request's description.
+# The pictures come from the Worker run locally with PREVIEW=1 (src/lib/preview.ts): no secrets, no real data, and
+# every request other than to that local Worker is blocked while shooting.
+# Two jobs, so pull request code never runs with write access:
+#   shoot   - read-only token, no secrets. Runs the base and the head of the PR and takes the pictures.
+#   publish - only for branches of this repository (not forks). Never checks out the PR's code: it adds the
+#             pictures to the pr-images branch (never merged into main, never force-pushed) and writes the table.
+name: screenshots
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "src/**"
+      - "migrations/**"
+      - "package.json"
+      - "package-lock.json"
+      - "wrangler.jsonc"
+      - "scripts/shots.*"
+      - ".github/workflows/screenshots.yml"
+permissions:
+  contents: read
+concurrency:
+  group: screenshots-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  shoot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PLAYWRIGHT_VERSION: "1.66.1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: after
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: before
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Chromium for Playwright (outside the project)
+        run: |
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" "playwright@${PLAYWRIGHT_VERSION}"
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Shoot the head
+        env:
+          PLAYWRIGHT_DIR: ${{ runner.temp }}/pw/node_modules
+        run: after/scripts/shots.sh after "$RUNNER_TEMP/shots/after" 8787
+      - name: Shoot the base
+        # The base may not run on made-up cards yet; then the table says so instead.
+        continue-on-error: true
+        env:
+          PLAYWRIGHT_DIR: ${{ runner.temp }}/pw/node_modules
+        run: after/scripts/shots.sh before "$RUNNER_TEMP/shots/before" 8788
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: shoot
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: shots
+          path: shots
+      - name: Add the pictures to the pr-images branch
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          # The branch name comes from the PR: keep only safe characters for a folder name.
+          folder="$(printf '%s' "$HEAD_REF" | tr -c 'A-Za-z0-9._/-' '_' | sed 's#\.\.#_#g; s#^/*##')"
+          dir="$folder/${HEAD_SHA:0:7}"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git init -q work && cd work
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://github.com/$REPO.git"
+          g() { git -c "http.https://github.com/.extraheader=$auth" "$@"; }
+          for try in 1 2 3; do
+            if g ls-remote --exit-code --heads origin pr-images >/dev/null; then
+              g fetch -q --depth 1 origin pr-images
+              git checkout -q -B pr-images FETCH_HEAD
+            else
+              git checkout -q --orphan pr-images
+              git rm -rq --cached . 2>/dev/null || true
+            fi
+            rm -rf "$dir" && mkdir -p "$dir"
+            for side in before after; do
+              [ -d "../shots/$side" ] && mkdir -p "$dir/$side" && cp ../shots/$side/*.png "$dir/$side/"
+            done
+            git add "$dir"
+            git diff --cached --quiet || git commit -qm "Screenshots for #$PR at ${HEAD_SHA:0:7}"
+            # A plain push: if another run pushed first, start again from its commit (never force).
+            if g push -q origin HEAD:pr-images; then break; fi
+            [ "$try" = 3 ] && exit 1
+            sleep 3
+          done
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+          # The base may have stopped part-way: name only the pictures that exist, so no row links to a missing one.
+          echo "before=$(ls ../shots/before 2>/dev/null | sed -n 's/\.png$//p' | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+      - name: Put the table in the pull request's description
+        uses: actions/github-script@v7
+        env:
+          SHA: ${{ steps.push.outputs.sha }}
+          DIR: ${{ steps.push.outputs.dir }}
+          BEFORE: ${{ steps.push.outputs.before }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const number = context.payload.pull_request.number;
+            const { SHA, DIR } = process.env;
+            const before = new Set((process.env.BEFORE ?? "").split(/\s+/).filter(Boolean));
+            const names = { "desktop-ja-light": "パソコン（明るい）", "desktop-ja-dark": "パソコン（暗い）", "mobile-ja-light": "スマホ（明るい）" };
+            const url = (side, n) => `https://raw.githubusercontent.com/${owner}/${repo}/${SHA}/${DIR.split("/").map(encodeURIComponent).join("/")}/${side}/${n}.png`;
+            const rows = Object.entries(names).map(([n, label]) =>
+              `| ${label} | ${before.has(n) ? `![変更前](${url("before", n)})` : "撮れず"} | ![変更後](${url("after", n)}) |`);
+            const START = "<!-- sente-shots:start -->", END = "<!-- sente-shots:end -->";
+            const table = [START,
+              "見本のカードで撮った画面です（本物のリポやカードは写りません）。",
+              "", "| 画面 | 変更前 | 変更後 |", "| --- | --- | --- |", ...rows, END].join("\n");
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+            let body = pr.body ?? "";
+            if (body.includes(START) && body.includes(END)) {
+              body = body.slice(0, body.indexOf(START)) + table + body.slice(body.indexOf(END) + END.length);
+            } else if (/^## 見た目の差分[ \t]*$/m.test(body)) {
+              // Replace what the section said (for example "撮れず: ...") up to the next heading or the footer line.
+              const lines = body.split(/\r?\n/);
+              const at = lines.findIndex((l) => /^## 見た目の差分[ \t]*$/.test(l));
+              let end = at + 1;
+              while (end < lines.length && !lines[end].startsWith("## ") && !lines[end].includes("Generated with")) end++;
+              body = [...lines.slice(0, at + 1), table, "", ...lines.slice(end)].join("\n");
+            } else {
+              body = body.trimEnd() + "\n\n## 見た目の差分\n" + table + "\n";
+            }
+            if (body !== pr.body) await github.rest.pulls.update({ owner, repo, pull_number: number, body });

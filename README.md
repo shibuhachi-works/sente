@@ -31,6 +31,8 @@ Optional: `URGENT_LABELS`, the label names (commas or spaces between them) that 
 
 Optional: `ALLOWED_LOGINS`, a list of GitHub logins (commas or spaces between them) allowed to sign in. Leave it unset to let anyone in; set it to keep your instance to yourself or a few testers.
 
+Screenshots: a pull request that touches the page gets before / after pictures in its description, taken by `.github/workflows/screenshots.yml` on the made-up cards of preview mode (`scripts/shots.sh`, no secrets, no real data). The pictures live on the `pr-images` branch, which is never merged into `main`.
+
 ### Previews
 
 `wrangler preview` puts a branch on its own address, to try a change before it goes live. A preview shows made-up cards without signing in: it has its own database (`sente-preview`), holds no keys, never talks to GitHub, and its buttons save nothing. Preview addresses are open to anyone, so keep it that way: never add secrets or real data to previews. Sign-in, the sync with GitHub and the cron cannot be tried there.
