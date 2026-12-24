@@ -5,6 +5,7 @@ import { type Access, addLabels, branchGuarded, mergeRole, getPull, mergePull, c
 import { safeUrl, toCard } from "./lib/cards.ts";
 import { isAllowed, wordList } from "./lib/allow.ts";
 import { trimDiff } from "./lib/diff.ts";
+import { readEvent, type Change } from "./lib/hook.ts";
 import { GITHUB, isHost } from "./lib/hosts.ts";
 import { LABELS, labelChanges, markOf, type Mark } from "./lib/labels.ts";
 import { groupOf, groupRows, type PrRow } from "./lib/prlist.ts";
@@ -91,16 +92,38 @@ async function prRows(env: Env, uid: number): Promise<PrRow[]> {
   return r.results;
 }
 
+/** The user's change number (migration 0007), or null where it cannot be read; the page then does not ask for news. */
+async function revOf(env: Env, uid: number): Promise<number | null> {
+  try {
+    return (await env.DB.prepare("SELECT rev FROM users WHERE id = ?").bind(uid).first<{ rev: number }>())?.rev ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Run a button's writes and answer with how far they moved the change number, so the page that pressed it does not
+ *  take its own change for news, while a change made by someone else in between still counts. */
+async function saveOwn(env: Env, uid: number, stmts: D1PreparedStatement[]): Promise<Response> {
+  const before = await revOf(env, uid);
+  if (before === null) { await env.DB.batch(stmts); return Response.json({ ok: true }); }
+  const read = () => env.DB.prepare("SELECT rev FROM users WHERE id = ?").bind(uid);
+  const res = (await env.DB.batch([read(), ...stmts, read()])) as { results?: { rev?: number }[] }[];
+  const own = (res[res.length - 1]?.results?.[0]?.rev ?? 0) - (res[0]?.results?.[0]?.rev ?? 0);
+  return Response.json({ ok: true, own });
+}
+
 async function home(env: Env, s: Session | null, lang: Lang): Promise<Response> {
   if (!s) return html(lang, landing(lang));
   if (await needsSignIn(env, s.uid)) return html(lang, signInAgain(lang));
+  // Read before the cards: a change that lands in between is then announced rather than missed.
+  const rev = await revOf(env, s.uid);
   // Pull requests first, grouped by what they need; then the other cards. Held and waiting cards come too: the
   // page shows one sorting at a time, so they can be looked over and put back.
   const groups = groupRows(await prRows(env, s.uid));
   const cards = (await cardsOf(env, s.uid)).filter((c) => !c.is_pr);
   const isPreview = env.PREVIEW === "1";
   // uid 0: the made-up user has no picture on GitHub, so the page shows a letter instead.
-  const body = homeBody(lang, { login: s.login, uid: isPreview ? 0 : s.uid, groups, cards, urgent: wordList(env.URGENT_LABELS) });
+  const body = homeBody(lang, { login: s.login, uid: isPreview ? 0 : s.uid, groups, cards, rev, urgent: wordList(env.URGENT_LABELS) });
   return html(lang, (isPreview ? previewNote(lang) : "") + body);
 }
 
@@ -112,6 +135,8 @@ async function preview(req: Request, env: Env, path: string): Promise<Response> 
     await seedSamples(env.DB);
     return home(env, { uid: SAMPLE_UID, login: SAMPLE_LOGIN, exp: 0 }, langOf(req));
   }
+  // Always "something changed", so the notice can be seen a minute after opening the page.
+  if (at === "GET /api/rev") return Response.json({ rev: -1 }, { headers: { "cache-control": "no-store" } });
   if (at === "GET /auth/login") return new Response(null, { status: 302, headers: { location: "/" } });
   if (at === "GET /auth/logout") return html(langOf(req), previewNote(langOf(req)) + landing(langOf(req)));
   if (at === "POST /api/mark" || at === "POST /api/close" || at === "POST /api/merge") return sampleAction(req);
@@ -154,14 +179,13 @@ async function mark(req: Request, env: Env, s: Session): Promise<Response> {
     if (l !== keep) await removeLabel(token, { owner, name: repo }, Number(num), l, true);
   }
   const ours = Object.values(LABELS) as string[];
-  const next = labels.filter((l) => !ours.includes(l)).concat(mark === "todo" ? [] : [LABELS[mark as "hold" | "wait"]]);
-  await env.DB.batch([
+  const next = labels.filter((l) => !ours.includes(l)).concat(mark === "todo" ? [] : [LABELS[mark as "hold" | "wait"]]).sort();
+  return saveOwn(env, s.uid, [
     env.DB.prepare("UPDATE cards SET labels = ? WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(JSON.stringify(next), s.uid, host, owner, repo, Number(num)),
     // A scan under way may have staged this card already; keep the new mark there too so the swap does not undo it.
     env.DB.prepare("UPDATE cards_stage SET labels = ? WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(JSON.stringify(next), s.uid, host, owner, repo, Number(num)),
     env.DB.prepare("INSERT INTO history (user_id, host, owner, repo, number, action) VALUES (?, ?, ?, ?, ?, ?)").bind(s.uid, host, owner, repo, Number(num), mark as string),
   ]);
-  return Response.json({ ok: true });
 }
 
 /** Close one of this user's open issues as done or won't do, only when they press its button on the page.
@@ -194,12 +218,11 @@ async function close(req: Request, env: Env, s: Session): Promise<Response> {
     return new Response("GitHub did not close it", { status: 502 });
   }
   const where = [s.uid, host, owner, repo, n] as const;
-  await env.DB.batch([
+  return saveOwn(env, s.uid, [
     // Like a merge, the staged copy of a scan under way is left to that scan's own closed-item pass.
     env.DB.prepare("DELETE FROM cards WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(...where),
     env.DB.prepare("INSERT INTO history (user_id, host, owner, repo, number, action) VALUES (?, ?, ?, ?, ?, ?)").bind(...where, reason === "completed" ? "done" : "skip"),
   ]);
-  return Response.json({ ok: true });
 }
 
 /** The changed files of one of this user's open PRs, read from GitHub when they open its preview. Needs fresh
@@ -288,14 +311,13 @@ async function merge(req: Request, env: Env, s: Session): Promise<Response> {
     return new Response(e instanceof Error && e.message.startsWith("GitHub 409") ? "this pull request changed; reload the page" : "GitHub did not merge it", { status: 409 });
   }
   const where = [s.uid, host, owner, repo, n] as const;
-  await env.DB.batch([
+  return saveOwn(env, s.uid, [
     env.DB.prepare("DELETE FROM cards WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(...where),
     // The staged copy of a scan under way is left alone: the scan's own closed-item pass takes the merged PR out
     // and counts it, so the next page is still worked out right.
     env.DB.prepare("DELETE FROM pr_status WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(...where),
     env.DB.prepare("INSERT INTO history (user_id, host, owner, repo, number, action) VALUES (?, ?, ?, ?, ?, 'merge')").bind(...where),
   ]);
-  return Response.json({ ok: true });
 }
 
 /** Bring one user's cards closer to GitHub within a request budget.
@@ -545,6 +567,67 @@ async function refreshPrStates(env: Env, uid: number, token: string, inst: numbe
   }
 }
 
+/** Bring the cards a webhook event is about up to date, for every allowed user who has that repo through that
+ *  installation and whose access was checked at a recent login; an event for anyone else is dropped unsaved.
+ *  An issue or PR is written from the event itself. A PR's checks, review and merge state are read from GitHub,
+ *  once for all users. Events can come late or out of order, or not at all: the 10-minute sync puts that right. */
+export async function applyChange(env: Env, ch: Change, waitMs = 3000): Promise<void> {
+  const { owner, name } = ch.repo;
+  const found = await env.DB.prepare(
+    "SELECT u.id, u.login FROM repos r JOIN users u ON u.id = r.user_id " +
+    "JOIN installations i ON i.user_id = r.user_id AND i.installation_id = r.installation_id " +
+    `WHERE r.host = ? AND r.owner = ? AND r.name = ? AND r.installation_id = ? AND ${FRESH}`,
+  ).bind(GITHUB, owner, name, ch.inst).all<{ id: number; login: string }>();
+  const uids = found.results.filter((u) => isAllowed(env.ALLOWED_LOGINS, u.login)).map((u) => u.id);
+  if (!uids.length) return;
+
+  if (ch.item) {
+    const c = toCard(ch.repo, ch.item.issue);
+    const n = c.number, labels = JSON.stringify(c.labels), assignees = JSON.stringify(c.assignees);
+    await env.DB.batch(uids.flatMap((uid) => ch.item!.open
+      ? [
+        env.DB.prepare(`INSERT INTO cards (${CARD_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ${CARD_ON_CONFLICT}`)
+          .bind(uid, c.host, owner, name, n, c.is_pr ? 1 : 0, c.title, c.url, labels, c.kind, c.created_at, assignees),
+        // A scan under way may have staged the card as it was; keep the change there too so the swap does not undo it.
+        env.DB.prepare("UPDATE cards_stage SET title = ?, labels = ?, kind = ?, assignees = ? WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?")
+          .bind(c.title, labels, c.kind, assignees, uid, c.host, owner, name, n),
+      ]
+      : [
+        // Like a merge, the staged copy is left to the scan's own closed-item pass.
+        env.DB.prepare("DELETE FROM cards WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(uid, c.host, owner, name, n),
+        env.DB.prepare("DELETE FROM pr_status WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(uid, c.host, owner, name, n),
+      ]));
+  }
+  if (!ch.prs.length && !ch.sha) return;
+
+  // Only PRs that are on someone's page, and for an event about a commit, only while it is still the PR's head.
+  const rows = await env.DB.prepare(
+    "SELECT c.user_id AS uid, c.number FROM cards c LEFT JOIN pr_status p ON p.user_id = c.user_id AND p.host = c.host AND p.owner = c.owner AND p.repo = c.repo AND p.number = c.number " +
+    "WHERE c.user_id IN (SELECT value FROM json_each(?1)) AND c.host = ?2 AND c.owner = ?3 AND c.repo = ?4 AND c.is_pr = 1 " +
+    "AND (c.number IN (SELECT value FROM json_each(?5)) OR p.head_sha = ?6)",
+  ).bind(JSON.stringify(uids), GITHUB, owner, name, JSON.stringify(ch.prs), ch.sha ?? null).all<{ uid: number; number: number }>();
+  if (!rows.results.length) return;
+  const budget = budgetOf(env);
+  const token = await installationToken(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY, ch.inst, budget);
+  for (const n of new Set(rows.results.map((r) => r.number))) {
+    let st: PrState;
+    try {
+      st = await prState(token, ch.repo, n, budget);
+      if (st.merge_state === "unknown") {
+        // GitHub works out whether a PR merges only once asked. Ask again shortly, or it stays unknown until the next sync.
+        await new Promise((r) => setTimeout(r, waitMs));
+        const again = await getPull(token, ch.repo, n, budget);
+        if (again.head.sha === st.head_sha) st.merge_state = again.mergeable_state || "unknown";
+      }
+    } catch (e) {
+      if (e instanceof BudgetExhausted) return; // the sync reads the rest
+      continue;
+    }
+    await env.DB.batch(rows.results.filter((r) => r.number === n).map((r) => env.DB.prepare(PR_STATUS_UPSERT)
+      .bind(r.uid, GITHUB, owner, name, n, st.head_sha, st.merge_state, st.checks, st.review, st.review_comments, st.additions, st.deletions, st.changed_files, JSON.stringify(st.reviewers))));
+  }
+}
+
 /** Drop repos (and their cards) that were removed from an installation since the user's last login. */
 async function dropLeftRepos(env: Env, uid: number, inst: number, repos: Repo[]): Promise<void> {
   const still = new Set(repos.map((r) => `${r.owner}/${r.name}`));
@@ -621,6 +704,10 @@ export default {
       return new Response(null, { status: 302, headers: { location: "/", "set-cookie": setCookie("sente", "", 0) } });
     }
 
+    if (req.method === "GET" && url.pathname === "/api/rev") {
+      if (!s) return new Response("sign in first", { status: 401 });
+      return Response.json({ rev: await revOf(env, s.uid) }, { headers: { "cache-control": "no-store" } });
+    }
     if (req.method === "POST" && url.pathname === "/api/mark") {
       if (!s) return new Response("sign in first", { status: 401 });
       return mark(req, env, s);
@@ -643,8 +730,10 @@ export default {
       if (!(await verifyWebhook(env.GITHUB_WEBHOOK_SECRET, body, req.headers.get("x-hub-signature-256")))) {
         return new Response("bad signature", { status: 401 });
       }
-      // Next PR: update the copied labels in D1 for issues and pull_request events. When that lands, drop events
-      // for installations that belong to no allowed, signed-in user, so ALLOWED_LOGINS also keeps others' data out.
+      let ch: Change | null = null;
+      try { ch = readEvent(req.headers.get("x-github-event"), JSON.parse(body)); } catch { /* not JSON: nothing to do */ }
+      // GitHub waits 10 seconds at most, so answer now and work after. A failure is left to the next sync.
+      if (ch) ctx.waitUntil(applyChange(env, ch).catch((e) => console.error("webhook", e instanceof Error ? e.message : "failed")));
       return new Response(null, { status: 204 });
     }
     return new Response("not found", { status: 404 });

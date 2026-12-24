@@ -88,6 +88,8 @@ li[data-m=hold] .b-hold,li[data-m=wait] .b-wait,li[data-m=todo] .b-todo{display:
 .why{display:none}.one .why{display:flex;flex-wrap:wrap;gap:6px;grid-column:1/-1}.why span{background:var(--sky);color:var(--skyink);padding:2px 10px;border-radius:8px;font-size:13px;font-weight:700}
 .one li[data-k]{grid-template-columns:minmax(0,1fr);gap:8px;border-top:0}.one .rt{font-size:clamp(20px,3.4vw,25px);line-height:1.4}
 .one li[data-k] .acts{grid-column:1;grid-row:auto;max-width:none;justify-content:flex-start;margin-top:6px}.one .acts button{min-height:52px;flex:1 1 auto}
+.news{position:sticky;top:8px;z-index:5}.news span{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 14px;padding:8px 8px 8px 16px;border-radius:14px;background:var(--navy);color:#fff;font-weight:700;box-shadow:0 4px 16px #0004}.news span[hidden]{display:none}
+.news button{min-height:44px;border:0;border-radius:10px;padding:0 16px;background:var(--org);color:#fff;font-weight:900}
 .pvw{margin:0 0 14px;padding:10px 14px;border-radius:12px;background:var(--sky);color:var(--skyink);font-weight:700}
 .up{margin-top:14px}.up[hidden]{display:none}.later{width:100%;min-height:52px;border-radius:14px;border:2px solid var(--line);background:var(--card);font-weight:900}
 .up h2{margin:18px 0 6px;font-size:16px}.up li{display:block;padding:0}.up li button{width:100%;min-height:48px;border:0;background:transparent;text-align:start;padding:8px 2px;overflow-wrap:anywhere}.up li small{display:block;color:var(--mut)}
@@ -214,7 +216,7 @@ function cardItem(c: CardRow, t: Dict, u: Turn, now: number): string {
     `${link(c.host, c.url, c.title)}${why(sc, t)}<span class="acts">${closeButtons(c, t)}${sortButtons(t)}</span></li>`;
 }
 
-export type HomeData = { login: string; uid: number; urgent?: string[]; now?: number; groups: Record<Group, PrRow[]>; cards: CardRow[] };
+export type HomeData = { login: string; uid: number; urgent?: string[]; now?: number; rev?: number | null; groups: Record<Group, PrRow[]>; cards: CardRow[] };
 
 /** The signed-in page: ready PRs first and largest, then the PRs that need something, then the other cards. */
 export function homeBody(lang: Lang, d: HomeData): string {
@@ -261,7 +263,9 @@ export function homeBody(lang: Lang, d: HomeData): string {
     (d.cards.length ? `<ul>${turnFirst(d.cards, tu).map((c) => cardItem(c, t, tu(c), now)).join("")}</ul>` : `<p class="empty">${esc(t.noCards)}</p>`) + `</section>`;
   const dialog = `<dialog id="cf"><p id="cfq"></p><small id="cfnote">${esc(t.confirmMergeNote)}</small><div class="dacts">` +
     `<button id="cfn">${esc(t.cancel)}</button><button id="cfy" class="b-merge">${esc(t.merge)}</button></div></dialog>`;
-  return head + filters + prs + cards + up + dialog + `<div class="toast" id="toast" role="status" aria-live="polite"></div>` +
+  // Shown by the script when the cards have changed since this page was drawn. The page is never redrawn by itself.
+  const news = d.rev == null ? "" : `<div class="news" id="news" data-rev="${Number(d.rev)}" role="status"><span hidden>${esc(t.news)} <button type="button">${esc(t.newsShow)}</button></span></div>`;
+  return news + head + filters + prs + cards + up + dialog + `<div class="toast" id="toast" role="status" aria-live="polite"></div>` +
     `<script type="application/json" id="strings">${scriptStrings(t)}</script><script src="/app.js"></script>`;
 }
 
@@ -343,7 +347,7 @@ const send=async mk=>{let ok=false,why="";try{const r=mk==="merge"
 ?await fetch("/api/merge",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,sha:b.dataset.sha})})
 :mk==="close"?await fetch("/api/close",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,reason:b.dataset.r})})
 :await fetch("/api/mark",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,mark:mk})});
-ok=r.ok;if(!ok)why=await r.text()}catch(_){}return[ok,why]};
+ok=r.ok;if(!ok)why=await r.text();else{const d=await r.json().catch(()=>({}));if(typeof d.own==="number")rev+=d.own}}catch(_){}return[ok,why]};
 lock(true);const prev=li.dataset.m;const[ok,why]=await send(m);lock(false);
 if(!ok){say(why||S.failed,true);return}
 if(m==="merge"||m==="close"){li.remove();count();toCard();say(m==="merge"?S.merged:b.dataset.r==="completed"?S.closedDone:S.closedSkip);return}
@@ -351,4 +355,19 @@ li.dataset.m=m;count();toCard();
 // A sorting can be taken back once, right after: the same request with the card's earlier sorting.
 say(S[m],false,async()=>{if(li.dataset.busy)return;lock(true);const[ok2,why2]=await send(prev);lock(false);if(ok2){li.dataset.m=prev;if(prev==="todo"){pin=li.dataset.k;putOff.delete(pin)}count();toCard()}else say(why2||S.failed,true)})})
 // The page draws every sorting; show only the chosen one (to do) and its counts from the start.
-;showMode();showView();count()})();`;
+;
+// Anything new? Asked once a minute while the page is on screen, and on coming back to it. Reading it costs one row.
+const nw=document.getElementById("news");let rev=nw?Number(nw.dataset.rev):0,asked=Date.now(),busy=false;
+const news=async()=>{if(!nw||busy||document.hidden||!nw.firstChild.hidden||document.querySelector("li[data-busy]"))return;busy=true;asked=Date.now();const was=rev;
+try{const r=await fetch("/api/rev",{cache:"no-store"});if(r.ok){const d=await r.json();
+// A button pressed meanwhile moves the number itself, so an answer from before it says nothing.
+if(typeof d.rev==="number"&&rev===was&&!document.querySelector("li[data-busy]")&&d.rev!==rev)nw.firstChild.hidden=false}}catch(_){}busy=false};
+if(nw){setInterval(news,60000);document.addEventListener("visibilitychange",()=>{if(Date.now()-asked>5000)news()});
+// Showing the changes redraws the page, but keeps the place: the card in view, cards put off, and the filters.
+nw.querySelector("button").onclick=()=>{const li=document.body.classList.contains("one")&&document.querySelector("li[data-k]:not([hidden])");
+try{sessionStorage.setItem("sente.keep",JSON.stringify({pin:li?li.dataset.k:"",put:[...putOff],sg,ff,q:fq?fq.value:"",pr:fpr?fpr.value:"",rp:frepo?frepo.value:""}))}catch(_){}location.reload()}}
+try{const k=JSON.parse(sessionStorage.getItem("sente.keep")||"null");sessionStorage.removeItem("sente.keep");
+if(k){pin=k.pin;k.put.forEach(x=>putOff.add(x));if(fq)fq.value=k.q;if(fpr)fpr.value=k.pr;if(frepo){frepo.value=k.rp;if(frepo.selectedIndex<0)frepo.value=""}
+sg=k.sg;document.querySelectorAll(".seg[data-seg]").forEach(x=>x.setAttribute("aria-pressed",String(x.dataset.seg===sg)));
+if([...document.querySelectorAll(".chip[data-ff]")].some(x=>x.dataset.ff===k.ff))pick(k.ff)}}catch(_){}
+showMode();showView();count()})();`;

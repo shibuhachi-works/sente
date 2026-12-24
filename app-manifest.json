@@ -19,6 +19,10 @@
   },
   "default_events": [
     "issues",
-    "pull_request"
+    "pull_request",
+    "pull_request_review",
+    "issue_comment",
+    "check_suite",
+    "status"
   ]
 }
