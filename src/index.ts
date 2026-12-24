@@ -505,24 +505,31 @@ async function syncRepo(env: Env, uid: number, token: string, repo: Repo, scanSt
   }
 }
 
-/** Take items closed since `since` out of the staged copy, one page at a time. After each page the progress is
- *  saved: scan_started_at moves up to the last item's update time, and closed_shift counts the staged rows taken
- *  out, so many closures are worked through across runs instead of starting over each time. */
+/** Take items closed since `since` out of the staged copy, one page at a time. Each page's deletions and its
+ *  progress are saved together: scan_started_at moves up to the last item's update time, and closed_shift counts the
+ *  staged rows taken out, so many closures are worked through across runs instead of starting over each time.
+ *  Returns only when every closure has been handled; otherwise it throws BudgetExhausted and the swap waits. */
 async function dropClosed(env: Env, uid: number, token: string, repo: Repo, since: string, budget: Budget): Promise<void> {
   const where = [uid, GITHUB, repo.owner, repo.name] as const;
   let mark = since;
+  // Usually page 1, because the mark moves instead. Only when a whole page shares the mark's second (a bulk close)
+  // can the mark not move, and then the next page of that same second is read.
+  let page = 1;
   for (;;) {
-    const items = await closedPage(token, repo, mark, 1, budget); // always page 1: the mark moves instead
+    const items = await closedPage(token, repo, mark, page, budget);
     const fresh = items.filter((i) => (i.updated_at ?? mark) >= mark);
     if (!fresh.length) return;
     const last = fresh[fresh.length - 1].updated_at ?? mark;
-    const res = await env.DB.batch([
-      ...fresh.map((i) => env.DB.prepare("DELETE FROM cards_stage WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(...where, i.number)),
+    const numbers = JSON.stringify(fresh.map((i) => i.number));
+    const staged = "user_id = ?1 AND host = ?2 AND owner = ?3 AND repo = ?4 AND number IN (SELECT value FROM json_each(?5))";
+    await env.DB.batch([
+      // Counted before the rows go, in the same transaction, so neither can be saved without the other.
+      env.DB.prepare(`UPDATE repos SET scan_started_at = ?6, closed_shift = closed_shift + (SELECT COUNT(*) FROM cards_stage WHERE ${staged}) ` +
+        "WHERE user_id = ?1 AND host = ?2 AND owner = ?3 AND name = ?4").bind(...where, numbers, last),
+      env.DB.prepare(`DELETE FROM cards_stage WHERE ${staged}`).bind(...where, numbers),
     ]);
-    const dropped = (res as unknown as { meta?: { changes?: number } }[]).reduce((sum, r) => sum + (r?.meta?.changes ?? 0), 0);
-    await env.DB.prepare("UPDATE repos SET scan_started_at = ?, closed_shift = closed_shift + ? WHERE user_id = ? AND host = ? AND owner = ? AND name = ?").bind(last, dropped, ...where).run();
     if (items.length < PAGE) return;
-    if (last === mark) return; // a full page all updated in the same second; the next scan picks up the rest
+    page = last === mark ? page + 1 : 1;
     mark = last;
   }
 }
