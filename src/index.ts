@@ -103,15 +103,17 @@ async function revOf(env: Env, uid: number): Promise<number | null> {
   }
 }
 
+/** What the person cleared with sente's own buttons in the last 7 days; a card counts once. */
+const weekOf = (env: Env, uid: number) => env.DB.prepare(
+  "SELECT COUNT(*) AS n FROM (SELECT DISTINCT host, owner, repo, number FROM history WHERE user_id = ? AND at >= datetime('now', '-7 days') AND action IN ('merge', 'done', 'skip'))",
+).bind(uid);
+
 async function home(env: Env, s: Session | null, lang: Lang, theme: Theme): Promise<Response> {
   if (!s) return html(lang, landing(lang), theme);
   if (await needsSignIn(env, s.uid)) return html(lang, signInAgain(lang), theme);
   // Read before the cards: a change that lands in between is then announced rather than missed.
   const rev = await revOf(env, s.uid);
-  // What the person cleared with sente's own buttons in the last 7 days; a card counts once.
-  const week = (await env.DB.prepare(
-    "SELECT COUNT(*) AS n FROM (SELECT DISTINCT host, owner, repo, number FROM history WHERE user_id = ? AND at >= datetime('now', '-7 days') AND action IN ('merge', 'done', 'skip'))",
-  ).bind(s.uid).first<{ n: number }>())?.n ?? 0;
+  const week = (await weekOf(env, s.uid).first<{ n: number }>())?.n ?? 0;
   // Pull requests first, grouped by what they need; then the other cards. Held and waiting cards come too: the
   // page shows one sorting at a time, so they can be looked over and put back.
   const groups = groupRows(await prRows(env, s.uid));
@@ -283,12 +285,13 @@ async function close(req: Request, env: Env, s: Session): Promise<Response> {
     return new Response("GitHub did not close it", { status: 502 });
   }
   const where = [s.uid, host, owner, repo, n] as const;
-  await env.DB.batch([
+  const saved = await env.DB.batch<{ n: number }>([
     // Like a merge, the staged copy of a scan under way is left to that scan's own closed-item pass.
     env.DB.prepare("DELETE FROM cards WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(...where),
     env.DB.prepare("INSERT INTO history (user_id, host, owner, repo, number, action) VALUES (?, ?, ?, ?, ?, ?)").bind(...where, reason === "completed" ? "done" : "skip"),
+    weekOf(env, s.uid),
   ]);
-  return Response.json({ ok: true });
+  return Response.json({ ok: true, week: saved.at(-1)?.results?.[0]?.n });
 }
 
 /** The changed files of one of this user's open PRs, read from GitHub when they open its preview. Needs fresh
@@ -377,14 +380,15 @@ async function merge(req: Request, env: Env, s: Session): Promise<Response> {
     return new Response(e instanceof Error && e.message.startsWith("GitHub 409") ? "this pull request changed; reload the page" : "GitHub did not merge it", { status: 409 });
   }
   const where = [s.uid, host, owner, repo, n] as const;
-  await env.DB.batch([
+  const saved = await env.DB.batch<{ n: number }>([
     env.DB.prepare("DELETE FROM cards WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(...where),
     // The staged copy of a scan under way is left alone: the scan's own closed-item pass takes the merged PR out
     // and counts it, so the next page is still worked out right.
     env.DB.prepare("DELETE FROM pr_status WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(...where),
     env.DB.prepare("INSERT INTO history (user_id, host, owner, repo, number, action) VALUES (?, ?, ?, ?, ?, 'merge')").bind(...where),
+    weekOf(env, s.uid),
   ]);
-  return Response.json({ ok: true });
+  return Response.json({ ok: true, week: saved.at(-1)?.results?.[0]?.n });
 }
 
 /** Bring one user's cards closer to GitHub within a request budget.

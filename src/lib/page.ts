@@ -430,14 +430,14 @@ document.addEventListener("click",async e=>{const b=e.target.closest("button[dat
 if(li.dataset.busy)return;const m=b.dataset.m;
 if(m==="merge"&&!(await ask(S.ask.replace("\\u0000",b.dataset.t),S.merge,S.note)))return;
 if(m==="close"&&!(await ask((b.dataset.r==="completed"?S.askDone:S.askSkip).replace("\\u0000",b.dataset.t),b.dataset.r==="completed"?S.closeDone:S.closeSkip,S.closeNote)))return;
-const send=async mk=>{let ok=false,why="";try{const r=mk==="merge"
+const send=async mk=>{let ok=false,why="",week;try{const r=mk==="merge"
 ?await fetch("/api/merge",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,sha:b.dataset.sha})})
 :mk==="close"?await fetch("/api/close",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,reason:b.dataset.r})})
 :await fetch("/api/mark",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,mark:mk})});
-ok=r.ok;if(!ok)why=await r.text();}catch(_){}acts++;return[ok,why]};
-lock(li,true);const prev=li.dataset.m;const[ok,why]=await send(m);lock(li,false);
+ok=r.ok;if(!ok)why=await r.text();else week=(await r.json()).week;}catch(_){}acts++;return[ok,why,week]};
+lock(li,true);const prev=li.dataset.m;const[ok,why,week]=await send(m);lock(li,false);
 if(!ok){say(why||S.failed,true);return}
-if(m==="merge"||m==="close"){li.remove();const nw7=document.getElementById("n-week");if(nw7)nw7.textContent=Number(nw7.textContent)+1;count();toCard();say(m==="merge"?S.merged:b.dataset.r==="completed"?S.closedDone:S.closedSkip);return}
+if(m==="merge"||m==="close"){li.remove();const nw7=document.getElementById("n-week");if(nw7&&week!=null)nw7.textContent=week;count();toCard();say(m==="merge"?S.merged:b.dataset.r==="completed"?S.closedDone:S.closedSkip);return}
 li.dataset.m=m;count();toCard();
 // A sorting can be taken back once, right after: the same request with the card's earlier sorting.
 say(S[m],false,async()=>{if(li.dataset.busy)return;lock(li,true);const[ok2,why2]=await send(prev);lock(li,false);if(ok2){li.dataset.m=prev;if(prev==="todo"){pin=li.dataset.k;putOff.delete(pin)}count();toCard()}else say(why2||S.failed,true)})})
@@ -457,7 +457,7 @@ if(nw){setInterval(news,60000);document.addEventListener("visibilitychange",()=>
 // Showing the changes redraws the page, but keeps the place: the card in view, cards put off, and the filters.
 nw.querySelector("button").onclick=()=>redraw()}
 const redraw=msg=>{const li=document.body.classList.contains("one")&&document.querySelector("li[data-k]:not([hidden])");
-try{sessionStorage.setItem("sente.keep",JSON.stringify({msg,pg,pin:li?li.dataset.k:"",put:[...putOff],sg,ff,q:fq?fq.value:"",pr:fpr?fpr.value:"",rp:frepo?frepo.value:""}))}catch(_){}location.reload()};
+try{sessionStorage.setItem("sente.keep",JSON.stringify({msg,pg,md,pin:li?li.dataset.k:"",put:[...putOff],sg,ff,q:fq?fq.value:"",pr:fpr?fpr.value:"",rp:frepo?frepo.value:""}))}catch(_){}location.reload()};
 const sy=document.getElementById("sync");if(sy)sy.onclick=async()=>{sy.disabled=true;sy.textContent=S.syncing;let r=null,d={};
 try{r=await fetch("/api/refresh",{method:"POST",headers:{"x-sente":"1"}});if(r.ok)d=await r.json()}catch(_){}
 sy.disabled=false;sy.textContent=S.syncNow;
@@ -466,7 +466,7 @@ if(!r||!r.ok){say(r&&r.status===429?S.syncSoon:r&&r.status===401?await r.text():
 if(document.querySelector("li[data-busy]")||dlg.open){say(S.synced);news();return}
 redraw(d.done?S.synced:S.syncedPart)};
 try{const k=JSON.parse(sessionStorage.getItem("sente.keep")||"null");sessionStorage.removeItem("sente.keep");
-if(k){if(k.msg)say(k.msg);if(k.pg)pg=k.pg;pin=k.pin;k.put.forEach(x=>putOff.add(x));if(fq)fq.value=k.q;if(fpr)fpr.value=k.pr;if(frepo){frepo.value=k.rp;if(frepo.selectedIndex<0)frepo.value=""}
+if(k){if(k.msg)say(k.msg);if(k.pg)pg=k.pg;if(k.md)md=k.md;pin=k.pin;k.put.forEach(x=>putOff.add(x));if(fq)fq.value=k.q;if(fpr)fpr.value=k.pr;if(frepo){frepo.value=k.rp;if(frepo.selectedIndex<0)frepo.value=""}
 sg=k.sg;document.querySelectorAll(".seg[data-seg]").forEach(x=>x.setAttribute("aria-pressed",String(x.dataset.seg===sg)));
 if([...document.querySelectorAll(".chip[data-ff]")].some(x=>x.dataset.ff===k.ff))pick(k.ff)}}catch(_){}
 showPage();showMode();showView();count()})();`;

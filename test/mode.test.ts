@@ -20,13 +20,15 @@ function setup(canWrite = 1) {
   const DB = { prepare: (sql: string) => stmt(sql), batch: async (l: { exec: () => unknown }[]) => l.map((s) => s.exec()) };
   db.exec("INSERT INTO users (id, login) VALUES (1, 'me')");
   db.exec("INSERT INTO installations (user_id, installation_id, checked_at) VALUES (1, 9, datetime('now'))");
-  db.exec(`INSERT INTO repos (user_id, owner, name, installation_id, can_write) VALUES (1, 'me', 'app', 9, ${canWrite})`);
+  db.exec(`INSERT INTO repos (user_id, owner, name, installation_id, can_write, can_merge) VALUES (1, 'me', 'app', 9, ${canWrite}, ${canWrite})`);
   db.exec("INSERT INTO cards (user_id, owner, repo, number, is_pr, title, url, labels, kind, created_at) VALUES (1, 'me', 'app', 5, 0, 't', 'u', '[\"bug\"]', 'issue', '2026-01-01'), (1, 'me', 'app', 7, 1, 't', 'u', '[]', 'review', '2026-01-01')");
   db.exec("INSERT INTO pr_status (user_id, owner, repo, number, head_sha, merge_state, checks, review) VALUES (1, 'me', 'app', 7, 'a', 'clean', 'pass', 'ok')");
   const gh: Record<string, Set<string>> = { 5: new Set(["bug"]), 7: new Set() };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const p = decodeURIComponent(new URL(String(input)).pathname);
     if (p.endsWith("/access_tokens")) return Response.json({ token: "t" });
+    if (p.endsWith("/permission")) return Response.json({ permission: "write", role_name: "write" });
+    if (init?.method === "PATCH") return Response.json({ state: "closed" });
     const [, n, l] = /\/issues\/(\d+)\/labels(?:\/(.+))?$/.exec(p)!;
     if (init?.method === "POST") for (const x of JSON.parse(String(init.body)).labels) gh[n].add(x);
     if (init?.method === "DELETE" && !gh[n].delete(l)) return new Response("no", { status: 404 });
@@ -84,4 +86,11 @@ test("the overview counts what was cleared in the last 7 days, each card once", 
   const { db, call } = setup();
   db.exec("INSERT INTO history (user_id, owner, repo, number, action, at) VALUES (1, 'me', 'app', 1, 'merge', datetime('now')), (1, 'me', 'app', 2, 'done', datetime('now', '-6 days')), (1, 'me', 'app', 2, 'done', datetime('now')), (1, 'me', 'app', 3, 'skip', datetime('now', '-8 days')), (1, 'me', 'app', 4, 'hold', datetime('now'))");
   assert.ok((await (await call("/")).text()).includes('<dd id="n-week">2</dd>'));
+});
+
+test("closing a card says how many were cleared this week, without counting one closed again twice", async () => {
+  const { db, call } = setup();
+  db.exec("INSERT INTO history (user_id, owner, repo, number, action, at) VALUES (1, 'me', 'app', 5, 'done', datetime('now', '-1 day')), (1, 'me', 'app', 2, 'done', datetime('now'))");
+  const r = await call("/api/close", { key: "github:me/app#5", reason: "completed" });
+  assert.deepEqual([r.status, await r.json()], [200, { ok: true, week: 2 }]);
 });
