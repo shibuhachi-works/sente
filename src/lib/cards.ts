@@ -18,7 +18,8 @@ export function kindOf(isPr: boolean, labels: readonly string[]): string {
 }
 
 export function toCard(repo: Repo, i: GhIssue): Card {
-  const labels = i.labels.map((l) => (typeof l === "string" ? l : l.name || "")).filter(Boolean);
+  // Sorted, so the same labels in another order do not look like a change.
+  const labels = i.labels.map((l) => (typeof l === "string" ? l : l.name || "")).filter(Boolean).sort();
   const isPr = i.pull_request != null;
   return {
     host: GITHUB, owner: repo.owner, repo: repo.name, number: i.number, is_pr: isPr,

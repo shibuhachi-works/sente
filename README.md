@@ -12,6 +12,7 @@ Every morning it lines up the pull requests, issues and decisions across all you
 - **One Cloudflare Worker** serves the page, the API, the GitHub webhook and (later) an MCP endpoint for AI agents.
 - **D1** keeps a copy of your cards (issue and PR titles, labels, scores). The page reads D1, not GitHub, so it stays fast and within API limits.
 - **A GitHub App** with these permissions: Issues and Pull requests (read and write, for labels and comments), Contents (read and write, only to merge a PR when you press its Merge button), Checks and Commit statuses (read, to show test results), Metadata (read). No access to Actions or settings. sente merges only when a person presses Merge, never on its own or from the cron, and only if the PR's head is still the commit you saw and its tests and review, read again at that moment, still put it in the ready group. On a branch with protection rules or rulesets, sente does not merge at all (merge it on GitHub), because the merge runs as the App and the App may be allowed where you are not.
+- **Changes show up as they happen.** GitHub tells sente about them by webhook: a new, edited, labelled or closed issue or PR is taken from the event itself, and when checks or a review finish, only that PR is read again. A sync every 10 minutes catches whatever a webhook missed. An open page asks once a minute whether anything changed and offers to show it; it never reorders by itself.
 - **Labels are the source of truth.** Putting a card on hold adds `cc-hold`; waiting on someone adds `cc-wait`. Any human or AI sees the same state on GitHub.
 - **No stored tokens.** The App's private key lives in Worker secrets; short-lived installation tokens are created per use and never saved. Login is a signed cookie.
 
@@ -45,6 +46,8 @@ With Workers Builds connected to the repo, set the build command to `npm test &&
 5. Set the secrets listed above with `wrangler secret put`, then `wrangler deploy`.
 
 Cards are copied from GitHub in slices: each run stays under 45 outgoing requests (Workers Free allows 50), so a large install fills in over a few runs. D1 queries are counted the same way (40 per run; the Free limit is 50). On a paid plan you can raise these with the `SUBREQUEST_BUDGET` and `D1_BUDGET` variables.
+
+The App's webhook must be active, point at `/webhook` on your Worker, use the same secret as `GITHUB_WEBHOOK_SECRET`, and send these events: Issues, Pull request, Pull request review, Issue comment, Check suite, Status (an App made from an older `app-manifest.json` sends only the first two; add the rest under Permissions & events). Without them sente still works, up to 10 minutes behind.
 
 Install the App on your account and on any organization you work in. At sign-in, sente asks GitHub (with your own token) which repos you can reach through each installation, and shows only those; Hold and Wait work only where you can triage or more; Merge only where you can write or more, and GitHub is asked again when you press it. That check is redone at every sign-in, and sente stops syncing for you if you have not signed in for 7 days.
 
