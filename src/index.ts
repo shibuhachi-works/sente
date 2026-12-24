@@ -10,7 +10,7 @@ import { GITHUB, isHost } from "./lib/hosts.ts";
 import { LABELS, labelChanges, markOf, type Mark } from "./lib/labels.ts";
 import { groupOf, groupRows, type PrRow } from "./lib/prlist.ts";
 import { isLang, pickLang, type Lang } from "./lib/i18n.ts";
-import { APP_JS, type CardRow, homeBody, landing, layout, previewNote, signInAgain } from "./lib/page.ts";
+import { APP_JS, type CardRow, homeBody, landing, layout, previewNote, signInAgain, isTheme, type Theme } from "./lib/page.ts";
 import { SAMPLE_LOGIN, SAMPLE_UID, sampleAction, sampleFiles, seedSamples } from "./lib/preview.ts";
 
 export interface Env {
@@ -64,8 +64,10 @@ const CSP = "default-src 'none'; script-src 'self'; img-src https://avatars.gith
 
 const cookie = (req: Request, name: string) => (req.headers.get("cookie") || "").split(/;\s*/).find((c) => c.startsWith(name + "="))?.slice(name.length + 1) ?? null;
 const setCookie = (name: string, value: string, maxAge: number) => `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
-const html = (lang: Lang, body: string, extra: Record<string, string> = {}) =>
-  new Response(layout(lang, body, SOURCE_URL), { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": CSP, ...extra } });
+const html = (lang: Lang, body: string, theme: Theme) =>
+  new Response(layout(lang, body, SOURCE_URL, theme), { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": CSP } });
+/** The colours the person chose in this browser; the device's own unless they did. */
+const themeOf = (req: Request): Theme => { const c = cookie(req, "sente_theme"); return isTheme(c) ? c : "auto"; };
 const langOf = (req: Request): Lang => pickLang(cookie(req, "sente_lang"), req.headers.get("accept-language"));
 
 async function cardsOf(env: Env, uid: number): Promise<CardRow[]> {
@@ -101,9 +103,9 @@ async function revOf(env: Env, uid: number): Promise<number | null> {
   }
 }
 
-async function home(env: Env, s: Session | null, lang: Lang): Promise<Response> {
-  if (!s) return html(lang, landing(lang));
-  if (await needsSignIn(env, s.uid)) return html(lang, signInAgain(lang));
+async function home(env: Env, s: Session | null, lang: Lang, theme: Theme): Promise<Response> {
+  if (!s) return html(lang, landing(lang), theme);
+  if (await needsSignIn(env, s.uid)) return html(lang, signInAgain(lang), theme);
   // Read before the cards: a change that lands in between is then announced rather than missed.
   const rev = await revOf(env, s.uid);
   // Pull requests first, grouped by what they need; then the other cards. Held and waiting cards come too: the
@@ -112,8 +114,8 @@ async function home(env: Env, s: Session | null, lang: Lang): Promise<Response> 
   const cards = (await cardsOf(env, s.uid)).filter((c) => !c.is_pr);
   const isPreview = env.PREVIEW === "1";
   // uid 0: the made-up user has no picture on GitHub, so the page shows a letter instead.
-  const body = homeBody(lang, { login: s.login, uid: isPreview ? 0 : s.uid, groups, cards, rev, urgent: wordList(env.URGENT_LABELS) });
-  return html(lang, (isPreview ? previewNote(lang) : "") + body);
+  const body = homeBody(lang, { login: s.login, uid: isPreview ? 0 : s.uid, groups, cards, rev, theme, urgent: wordList(env.URGENT_LABELS) });
+  return html(lang, (isPreview ? previewNote(lang) : "") + body, theme);
 }
 
 /** Every request to a preview except the ones that need neither a session nor GitHub (language, script, health).
@@ -122,14 +124,14 @@ async function preview(req: Request, env: Env, path: string): Promise<Response> 
   const at = `${req.method} ${path}`;
   if (at === "GET /") {
     await seedSamples(env.DB);
-    const page = await home(env, { uid: SAMPLE_UID, login: SAMPLE_LOGIN, exp: 0 }, langOf(req));
+    const page = await home(env, { uid: SAMPLE_UID, login: SAMPLE_LOGIN, exp: 0 }, langOf(req), themeOf(req));
     // The script asked for the page to compare it: make one card differ, so the notice can be tried.
     return req.headers.get("x-sente") === "1" ? new Response((await page.text()).replace('data-v="', 'data-v="x'), { headers: page.headers }) : page;
   }
   // Always "something changed", so the notice can be seen a minute after opening the page.
   if (at === "GET /api/rev") return Response.json({ rev: -1 }, { headers: { "cache-control": "no-store" } });
   if (at === "GET /auth/login") return new Response(null, { status: 302, headers: { location: "/" } });
-  if (at === "GET /auth/logout") return html(langOf(req), previewNote(langOf(req)) + landing(langOf(req)));
+  if (at === "GET /auth/logout") return html(langOf(req), previewNote(langOf(req)) + landing(langOf(req)), themeOf(req));
   if (at === "POST /api/mark" || at === "POST /api/close" || at === "POST /api/merge") return sampleAction(req);
   if (at === "POST /api/files") {
     const r = await sampleAction(req);
@@ -659,6 +661,12 @@ export default {
       if (isLang(to)) h["set-cookie"] = setCookie("sente_lang", to, 365 * 86_400);
       return new Response(null, { status: 302, headers: h });
     }
+    if (req.method === "GET" && url.pathname === "/theme") {
+      const to = url.searchParams.get("to");
+      const h: Record<string, string> = { location: "/" };
+      if (isTheme(to)) h["set-cookie"] = setCookie("sente_theme", to, 365 * 86_400);
+      return new Response(null, { status: 302, headers: h });
+    }
     if (req.method === "GET" && url.pathname === "/app.js") return new Response(APP_JS, { headers: { "content-type": "text/javascript" } });
     if (req.method === "GET" && url.pathname === "/health") return Response.json({ ok: true });
     if (env.PREVIEW === "1") return preview(req, env, url.pathname);
@@ -667,7 +675,7 @@ export default {
     const read = await readSession(env.SESSION_SECRET, cookie(req, "sente"));
     const s = read && isAllowed(env.ALLOWED_LOGINS, read.login) ? read : null;
 
-    if (req.method === "GET" && url.pathname === "/") return home(env, s, langOf(req));
+    if (req.method === "GET" && url.pathname === "/") return home(env, s, langOf(req), themeOf(req));
 
     if (req.method === "GET" && url.pathname === "/auth/login") {
       const state = crypto.randomUUID();
