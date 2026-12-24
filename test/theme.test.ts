@@ -20,6 +20,6 @@ test("the chosen colours are saved in a cookie and drawn from it; anything else 
 test("the menu offers the three choices and marks the current one", () => {
   const out = homeBody("ja", { login: "me", uid: 1, groups: groupRows([]), cards: [], theme: "dark" });
   assert.equal(out.match(/data-theme-to=/g)?.length, 3);
-  assert.ok(out.includes('data-theme-to="dark" aria-current="true"><span aria-hidden="true">🌙</span> ダーク</a>'));
+  assert.match(out, /data-theme-to="dark" aria-current="true"><svg [^>]*aria-hidden="true">.*?<\/svg>ダーク<\/a>/);
   assert.ok(!out.includes('data-theme-to="light" aria-current'));
 });

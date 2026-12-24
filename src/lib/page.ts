@@ -13,7 +13,13 @@ export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", 
 export const THEMES = ["auto", "light", "dark"] as const;
 /** Light, dark, or (auto) whichever the device uses. */
 export type Theme = (typeof THEMES)[number];
-const THEME_ICON: Record<Theme, string> = { auto: "🌗", light: "☀️", dark: "🌙" };
+/** Drawn as lines in the text's colour: an emoji would come out in colour on many devices. */
+const icon = (shapes: string) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${shapes}</svg>`;
+const THEME_ICON: Record<Theme, string> = {
+  auto: icon('<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/>'),
+  light: icon('<circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/>'),
+  dark: icon('<path d="M20.5 14A8.5 8.5 0 1 1 10 3.5a7 7 0 0 0 10.5 10.5z"/>'),
+};
 export const isTheme = (x: unknown): x is Theme => THEMES.includes(x as Theme);
 
 export type CardRow = { host: string; owner: string; repo: string; number: number; is_pr: number; title: string; url: string; labels: string; kind: string; can_close?: number; created_at?: string; assignees?: string | null };
@@ -66,6 +72,7 @@ dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weigh
 .acct .menu{position:absolute;right:0;top:calc(100% + 8px);z-index:10;min-width:220px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;padding:12px;box-shadow:0 8px 24px rgba(0,0,0,.18);display:flex;flex-direction:column;gap:4px}
 .acct .menu a{color:var(--link);font-weight:700;padding:8px 10px;border-radius:10px;text-decoration:none}.acct .menu a:hover{background:var(--line)}
 .acct .as{margin:0 0 6px;padding:0 10px 8px;border-bottom:1px solid var(--line);font-size:13px;opacity:.8;display:flex;flex-direction:column}.acct .as b{font-size:15px;opacity:1}
+.ic{width:18px;height:18px;margin-inline-end:6px;vertical-align:-3px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .acct .ml{margin:6px 10px 0;font-size:12px;opacity:.7}.acct .langs{display:flex;gap:4px;flex-wrap:wrap;padding:0 4px}.acct .langs [aria-current]{padding:8px 10px;font-weight:700;border-radius:10px;background:var(--line)}
 .acct .out{border-top:1px solid var(--line);border-radius:0 0 10px 10px;margin-top:6px;color:var(--red)!important}
 .b-diff{background:transparent;color:var(--skyink)}
@@ -125,7 +132,7 @@ function accountMenu(lang: Lang, login: string, uid: number, theme: Theme): stri
     ? `<span class="cur" lang="${l}" aria-current="true">${esc(LANG_NAME[l])}</span>`
     : `<a href="/lang?to=${l}" lang="${l}">${esc(LANG_NAME[l])}</a>`).join("");
   // Plain links too: the script changes the colours in place, and without it the page is loaded again.
-  const themes = THEMES.map((x) => `<a href="/theme?to=${x}" data-theme-to="${x}"${x === theme ? ' aria-current="true"' : ""}><span aria-hidden="true">${THEME_ICON[x]}</span> ${esc(t.themes[x])}</a>`).join("");
+  const themes = THEMES.map((x) => `<a href="/theme?to=${x}" data-theme-to="${x}"${x === theme ? ' aria-current="true"' : ""}>${THEME_ICON[x]}${esc(t.themes[x])}</a>`).join("");
   return `<details class="acct"><summary aria-label="${esc(t.account)}">${img}<span class="who">${esc(login)}</span></summary>` +
     `<div class="menu"><p class="as">${esc(t.signedInAs)}<b>${esc(login)}</b></p>` +
     `<a href="https://github.com/${encodeURIComponent(login)}" ${EXT}>${esc(t.githubProfile)}</a>` +
