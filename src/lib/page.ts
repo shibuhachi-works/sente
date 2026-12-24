@@ -2,9 +2,9 @@
 // and rendered to a file without a Worker. Navy and orange,
 // rounded cards, large buttons, light and dark following the system unless the person chose one.
 
-import { LABELS, markOf, type Mark } from "./labels.ts";
+import { markOf, type Mark, OURS } from "./labels.ts";
 import { DICT, type Dict, LANG_NAME, LANGS, type Lang } from "./i18n.ts";
-import { facts, type Group, type Mode, modeOf, type PrRow } from "./prlist.ts";
+import { estimate, facts, type Group, type Mode, modeOf, type PrRow } from "./prlist.ts";
 import { safeUrl } from "./hosts.ts";
 import { reasons, type Score, scoreOf } from "./score.ts";
 
@@ -75,7 +75,7 @@ dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weigh
 .ic{width:18px;height:18px;margin-inline-end:6px;vertical-align:-3px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .acct .ml{margin:6px 10px 0;font-size:12px;opacity:.7}.acct .langs{display:flex;gap:4px;flex-wrap:wrap;padding:0 4px}.acct .langs [aria-current]{padding:8px 10px;font-weight:700;border-radius:10px;background:var(--line)}
 .acct .out{border-top:1px solid var(--line);border-radius:0 0 10px 10px;margin-top:6px;color:var(--red)!important}
-.b-diff,.b-ask{background:transparent;color:var(--skyink)}
+.b-diff,.b-ask,.b-move{background:transparent;color:var(--skyink)}
 .diff{grid-column:1/-1;margin-top:6px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;max-height:70vh;overflow:auto;border:1px solid var(--line);border-radius:12px}
 .diff .df{border-top:1px solid var(--line)}.diff .df:first-child{border-top:0}
 .diff .dh{position:sticky;top:0;background:var(--card);padding:6px 10px;font-weight:700;display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
@@ -94,6 +94,10 @@ dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weigh
 .segs{margin-top:14px;display:flex;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:5px;width:max-content;max-width:100%}
 .seg{min-height:40px;border:0;border-radius:999px;background:transparent;color:var(--mut);font-weight:700;padding:0 16px}.seg span{font-weight:400}
 .seg[aria-pressed=true]{background:var(--navy);color:#fff}
+li[data-w=work] .to-work,li[data-w=judge] .to-judge,li[data-w=judge] .est{display:none}.est{color:var(--skyink);margin-inline-start:8px}
+.pages{display:flex;gap:6px;margin-top:14px;border-bottom:2px solid var(--line)}.pages button{min-height:48px;border:0;background:transparent;color:var(--mut);font-weight:900;padding:0 18px;border-bottom:4px solid transparent;margin-bottom:-2px}.pages button[aria-pressed=true]{color:var(--ink);border-color:var(--org)}
+.page[hidden]{display:none}.nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(116px,1fr));gap:10px;margin:0}.nums div{background:var(--bg);border-radius:16px;padding:12px 14px;display:flex;flex-direction:column-reverse;justify-content:flex-end}.nums dt{font-size:13px;color:var(--mut);font-weight:700}.nums dd{margin:0;font-size:30px;font-weight:900;line-height:1.2}
+.rp{width:100%;min-height:56px;border:0;background:transparent;text-align:start;padding:8px 2px;grid-column:1/-1}.rp b{display:block;overflow-wrap:anywhere}.rp small{color:var(--mut)}
 li[data-m=hold] .b-hold,li[data-m=wait] .b-wait,li[data-m=todo] .b-todo{display:none}
 .tag.tu,.tag.ty{color:#fff;padding:1px 8px;border-radius:8px}.tag.tu{background:var(--org)}.tag.ty{background:var(--navy)}
 .more{width:100%;min-height:48px;margin-top:8px;border:2px solid var(--line);border-radius:14px;background:transparent;font-weight:900}.more[hidden]{display:none}
@@ -112,7 +116,7 @@ li[data-m=hold] .b-hold,li[data-m=wait] .b-wait,li[data-m=todo] .b-todo{display:
 
 /** Strings the script needs, as a JSON block (not executed, so the page keeps script-src 'self'). */
 function scriptStrings(t: Dict): string {
-  const s = { show: t.showChanges, hide: t.hideChanges, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), askDone: t.confirmClose("\u0000"), askSkip: t.confirmSkip("\u0000"), closeDone: t.closeDone, closeSkip: t.closeSkip, closedDone: t.closedDone, closedSkip: t.closedSkip, closeNote: t.confirmCloseNote, merged: t.doneMerge, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed, left: t.left("\u0001"), syncNow: t.syncNow, syncing: t.syncing, synced: t.synced, syncedPart: t.syncedPart, syncSoon: t.syncSoon, syncFailed: t.syncFailed, more50: t.showMore("\u0001"), askAi: t.askAi, askHead: t.askHead, askNote: t.askNote, askPr: t.askPr, askIssue: t.askIssue, copied: t.copied, copyFailed: t.copyFailed, noMatch: t.noMatch, allDone: t.allDone };
+  const s = { show: t.showChanges, hide: t.hideChanges, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), askDone: t.confirmClose("\u0000"), askSkip: t.confirmSkip("\u0000"), closeDone: t.closeDone, closeSkip: t.closeSkip, closedDone: t.closedDone, closedSkip: t.closedSkip, closeNote: t.confirmCloseNote, merged: t.doneMerge, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed, left: t.left("\u0001"), movedWork: t.movedWork, movedJudge: t.movedJudge, groups: { ready: t.groupReady, fix: t.groupFix, waiting: t.groupWaiting, other: t.others, hold: t.hold, wait: t.wait }, syncNow: t.syncNow, syncing: t.syncing, synced: t.synced, syncedPart: t.syncedPart, syncSoon: t.syncSoon, syncFailed: t.syncFailed, more50: t.showMore("\u0001"), askAi: t.askAi, askHead: t.askHead, askNote: t.askNote, askPr: t.askPr, askIssue: t.askIssue, copied: t.copied, copyFailed: t.copyFailed, noMatch: t.noMatch, allDone: t.allDone };
   return JSON.stringify(s).replace(/</g, "\\u003c");
 }
 
@@ -168,6 +172,8 @@ export function signInAgain(lang: Lang): string {
 // All three are drawn; the one matching the card's own sorting is hidden by CSS, so a card can move between them.
 const sortButtons = (t: Dict) => `<button class="b-hold" data-m="hold">${esc(t.hold)}</button><button class="b-wait" data-m="wait">${esc(t.wait)}</button>` +
   `<button class="b-todo" data-m="todo">${esc(t.backToTodo)}</button>`;
+/** Both are drawn; the one for the tab the card is already in is hidden by CSS. */
+const modeButtons = (t: Dict) => `<button class="b-move to-work" data-to="work">${esc(t.moveWork)}</button><button class="b-move to-judge" data-to="judge">${esc(t.moveJudge)}</button>`;
 /** Done and Won't do on an issue where the person has write access or more (not triage). Each asks first in the page's dialog. */
 const closeButtons = (c: CardRow, t: Dict) => !c.is_pr && c.can_close
   ? `<button class="b-done" data-m="close" data-r="completed" data-t="${esc(`${c.repo} #${c.number}`)}">${esc(t.closeDone)}</button>` +
@@ -214,10 +220,9 @@ function findText(repo: string, number: number, title: string, labels: string): 
 }
 
 /** A short mark of everything else a card shows, so the script can tell whether the card on screen is still right.
- *  sente's own labels are left out (data-m holds the sorting), and so is anything that changes only with time. */
+ *  sente's own labels are left out (data-m and data-w hold what they say), and so is anything that changes only with time. */
 function version(x: { title: string; labels: string; assignees?: string | null }, more: unknown[]): string {
-  const ours = Object.values(LABELS) as string[];
-  const s = JSON.stringify([x.title, labelsOf(x.labels).filter((l) => !ours.includes(l)).sort(), x.assignees || "[]", ...more]);
+  const s = JSON.stringify([x.title, labelsOf(x.labels).filter((l) => !OURS.includes(l)).sort(), x.assignees || "[]", ...more]);
   let h = 7;
   for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) >>> 0;
   return h.toString(36);
@@ -231,23 +236,24 @@ const why = (s: Score, t: Dict) => { const w = reasons(s, t); return w.length ? 
 
 function prItem(r: PrRow, group: Group, t: Dict, u: Turn, now: number): string {
   const sc = scoreOf({ isPr: true, labels: labelsOf(r.labels), group, ...u, lines: (r.additions ?? 0) + (r.deletions ?? 0), createdAt: r.created_at, now });
+  const mins = estimate(r);
   // Merge only where GitHub lets this person write, and only for a PR in the ready group. The button carries the
   // commit it was shown for; the server refuses if the PR has moved on since.
   const merge = group === "ready" && r.can_merge && r.head_sha
     ? `<button class="b-merge" data-m="merge" data-sha="${esc(r.head_sha)}" data-t="${esc(`${r.repo} #${r.number}`)}">${esc(t.merge)}</button>` : "";
   return `<li data-k="${esc(keyOf(r))}" data-f="${group}" data-m="${markFrom(r.labels)}" data-w="${modeOf(true, labelsOf(r.labels), group)}" data-pr="1" data-repo="${esc(`${r.owner}/${r.repo}`)}"${turnData(u)} data-p="${sc.points}" data-s="${esc(findText(r.repo, r.number, r.title, r.labels))}" data-v="${version(r, [r.can_merge, r.head_sha, r.merge_state, r.checks, r.review, r.review_comments, r.additions, r.deletions, r.changed_files, r.reviewers || "[]"])}">` +
-    `<span class="rr">${turnTags(u, t)}${esc(r.repo)} #${r.number}</span>${link(r.host, r.url, r.title)}` +
-    `<span class="rf">${facts(r, t).map(esc).join(" · ")}</span>${why(sc, t)}<span class="acts">${merge}<button class="b-diff" data-diff aria-expanded="false">${esc(t.showChanges)}</button>${askButton(group, t)}${sortButtons(t)}</span>` +
+    `<span class="rr">${turnTags(u, t)}${esc(r.repo)} #${r.number}${mins === null ? "" : `<span class="est">${esc(t.est(mins))}</span>`}</span>${link(r.host, r.url, r.title)}` +
+    `<span class="rf">${facts(r, t).map(esc).join(" · ")}</span>${why(sc, t)}<span class="acts">${merge}<button class="b-diff" data-diff aria-expanded="false">${esc(t.showChanges)}</button>${askButton(group, t)}${modeButtons(t)}${sortButtons(t)}</span>` +
     `<div class="diff" hidden></div></li>`;
 }
 
 function cardItem(c: CardRow, t: Dict, u: Turn, now: number): string {
   const sc = scoreOf({ isPr: !!c.is_pr, labels: labelsOf(c.labels), ...u, createdAt: c.created_at, now });
   return `<li data-k="${esc(keyOf(c))}" data-f="other" data-m="${markFrom(c.labels)}" data-w="${modeOf(!!c.is_pr, labelsOf(c.labels))}" data-pr="${c.is_pr ? 1 : 0}" data-repo="${esc(`${c.owner}/${c.repo}`)}"${turnData(u)} data-p="${sc.points}" data-s="${esc(findText(c.repo, c.number, c.title, c.labels))}" data-v="${version(c, [c.kind, c.can_close])}"><span class="rr">${turnTags(u, t)}<span class="tag">${esc(t.kind[c.kind] ?? c.kind)}</span>${esc(c.repo)} #${c.number}</span>` +
-    `${link(c.host, c.url, c.title)}${why(sc, t)}<span class="acts">${closeButtons(c, t)}${askButton(c.kind === "decision" || c.kind === "human" ? c.kind : "issue", t)}${sortButtons(t)}</span></li>`;
+    `${link(c.host, c.url, c.title)}${why(sc, t)}<span class="acts">${closeButtons(c, t)}${askButton(c.kind === "decision" || c.kind === "human" ? c.kind : "issue", t)}${modeButtons(t)}${sortButtons(t)}</span></li>`;
 }
 
-export type HomeData = { login: string; uid: number; urgent?: string[]; now?: number; rev?: number | null; theme?: Theme; groups: Record<Group, PrRow[]>; cards: CardRow[] };
+export type HomeData = { login: string; uid: number; urgent?: string[]; now?: number; rev?: number | null; week?: number; theme?: Theme; groups: Record<Group, PrRow[]>; cards: CardRow[] };
 
 /** The signed-in page: ready PRs first and largest, then the PRs that need something, then the other cards. */
 export function homeBody(lang: Lang, d: HomeData): string {
@@ -297,7 +303,15 @@ export function homeBody(lang: Lang, d: HomeData): string {
     `<button id="cfn">${esc(t.cancel)}</button><button id="cfy" class="b-merge">${esc(t.merge)}</button></div></dialog>`;
   // Shown by the script when the cards have changed since this page was drawn. The page is never redrawn by itself.
   const news = d.rev == null ? "" : `<div class="news" id="news" data-rev="${Number(d.rev)}" role="status"><span hidden>${esc(t.news)} <button type="button">${esc(t.newsShow)}</button></span></div>`;
-  return news + head + filters + prs + cards + up + dialog + `<div class="toast" id="toast" role="status" aria-live="polite"></div>` +
+  // Three pages in one: the cards, the numbers and the repos. The script fills the last two from the cards, so they
+  // stay right as cards are cleared.
+  const pageTab = (p: string, label: string) => `<button type="button" data-page="${p}" aria-pressed="${p === "do"}">${esc(label)}</button>`;
+  const pages = total || d.week ? `<div class="pages" role="group" aria-label="${esc(t.pagesView)}">${pageTab("do", t.pageDo)}${pageTab("all", t.pageAll)}${pageTab("repos", t.pageRepos)}</div>` : "";
+  const num = (id: string, label: string, n = 0) => `<div><dt>${esc(label)}</dt><dd id="${id}">${n}</dd></div>`;
+  const numbers = `<div class="page sec" id="pg-all" hidden><h2>${esc(t.numbersNow)}</h2><dl class="nums">${num("n-ready", t.groupReady)}${num("n-fix", t.groupFix)}${num("n-waiting", t.groupWaiting)}${num("n-other", t.others)}${num("n-hold", t.hold)}${num("n-wait", t.wait)}</dl>` +
+    `<h2 style="margin-top:20px">${esc(t.numbersWeek)}</h2><dl class="nums">${num("n-week", t.clearedWeek, d.week ?? 0)}</dl></div>`;
+  const repoPage = `<div class="page sec" id="pg-repos" hidden><h2>${esc(t.pageRepos)}</h2><p class="empty">${esc(t.reposNote)}</p><ul id="rpl"></ul></div>`;
+  return news + head + pages + `<div class="page" id="pg-do">${filters}${prs}${cards}${up}</div>` + numbers + repoPage + dialog + `<div class="toast" id="toast" role="status" aria-live="polite"></div>` +
     `<script type="application/json" id="strings">${scriptStrings(t)}</script><script src="/app.js"></script>`;
 }
 
@@ -339,11 +353,27 @@ document.querySelectorAll("section.sec").forEach(s=>{const all=[...s.querySelect
 // Each tab counts what the search and the two lists find in it, so a card in the other tab is not missed.
 document.querySelectorAll("[data-mode]").forEach(b=>{b.querySelector("span").textContent=per[b.dataset.mode]});
 const nm=document.getElementById("nomatch");if(nm){nm.hidden=any>0||!document.querySelector("li[data-k]");nm.textContent=sg==="todo"&&!ff&&!pr&&!rp&&!q?S.allDone:S.noMatch}};
+// The numbers and the repos, counted from the cards. A held or waiting card counts there, not under its kind.
+const KINDS=["ready","fix","waiting","other","hold","wait"];
+const tally=()=>{const sum={},by=new Map();document.querySelectorAll("li[data-k]").forEach(li=>{const k=li.dataset.m==="todo"?li.dataset.f:li.dataset.m;sum[k]=(sum[k]||0)+1;
+const r=by.get(li.dataset.repo)||{n:0};r[k]=(r[k]||0)+1;r.n++;by.set(li.dataset.repo,r)});
+KINDS.forEach(k=>{const n=document.getElementById("n-"+k);if(n)n.textContent=sum[k]||0});
+const ul=document.getElementById("rpl");if(!ul)return;ul.textContent="";
+[...by].sort((a,b)=>b[1].n-a[1].n||a[0].localeCompare(b[0])).forEach(([name,r])=>{const li=document.createElement("li"),b=document.createElement("button"),t=document.createElement("b"),s=document.createElement("small");
+b.type="button";b.className="rp";b.dataset.rp=name;t.textContent=name;s.textContent=KINDS.filter(k=>r[k]).map(k=>S.groups[k]+" "+r[k]).join(" · ");b.append(t,s);li.append(b);ul.append(li)})};
+let pg="do";
+const showPage=()=>{["do","all","repos"].forEach(p=>{const x=document.getElementById("pg-"+p);if(x)x.hidden=p!==pg});document.querySelectorAll("[data-page]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.page===pg)))};
+document.addEventListener("click",e=>{const b=e.target.closest("[data-page]");if(b){pg=b.dataset.page;showPage();return}
+const r=e.target.closest("[data-rp]");if(!r)return;
+// One repo's cards: only that repo, everything else cleared, on a tab and sorting that has some of them.
+const mine=[...document.querySelectorAll("li[data-k]")].filter(li=>li.dataset.repo===r.dataset.rp),has=(m,w)=>mine.some(li=>li.dataset.m===m&&(!w||li.dataset.w===w));
+frepo.value=r.dataset.rp;if(fq)fq.value="";if(fpr)fpr.value="";pin="";sg=["todo","hold","wait"].find(m=>has(m))||"todo";if(!has(sg,md))md=md==="judge"?"work":"judge";
+document.querySelectorAll(".seg[data-seg]").forEach(x=>x.setAttribute("aria-pressed",String(x.dataset.seg===sg)));pg="do";showPage();showMode();pick("");count();window.scrollTo(0,0);toCard()});
 const count=()=>{const inMode='[data-w="'+md+'"]',inSeg='li[data-m="'+sg+'"]'+inMode;document.querySelectorAll(".chip[data-ff]").forEach(c=>{const f=c.dataset.ff,n=c.querySelector("span");if(n)n.textContent=document.querySelectorAll(!f?inSeg:f==="urgent"?inSeg+'[data-u="1"]':f==="mine"?inSeg+'[data-y="1"]':inSeg+'[data-f="'+f+'"]').length;
 // A kind with nothing in this tab is left out, unless it is the one chosen.
 c.hidden=!!f&&f!==ff&&n&&n.textContent==="0"});
 document.querySelectorAll(".seg[data-seg]").forEach(b=>{const n=b.querySelector("span");if(n)n.textContent=document.querySelectorAll('li[data-m="'+b.dataset.seg+'"]'+inMode).length});
-const r=document.getElementById("readyn");if(r)r.textContent=document.querySelectorAll('section.ready li[data-m="todo"]').length;apply()};
+const r=document.getElementById("readyn");if(r)r.textContent=document.querySelectorAll('section.ready li[data-m="todo"]').length;tally();apply()};
 document.addEventListener("click",e=>{const b=e.target.closest(".seg[data-seg]");if(!b)return;sg=b.dataset.seg;document.querySelectorAll(".seg[data-seg]").forEach(x=>x.setAttribute("aria-pressed",String(x===b)));count()});
 const pick=f=>{ff=f;document.querySelectorAll(".chip[data-ff]").forEach(x=>x.setAttribute("aria-pressed",String(x.dataset.ff===f)))};
 document.addEventListener("click",e=>{const c=e.target.closest(".chip[data-ff]");if(!c)return;pick(c.dataset.ff);count()});
@@ -389,29 +419,35 @@ if(f.patch==null){df.append(el("p","nt",S.noPatch))}else{const pre=el("pre");for
 box.append(df)}
 if(d.more)box.append(el("p","nt",d.total==null?S.moreU.replace("\\u0001",String(d.files.length)):S.more.replace("\\u0001",String(d.files.length)).replace("\\u0002",String(d.total))))};
 document.addEventListener("click",e=>{const b=e.target.closest("button[data-diff]");if(b)showDiff(b,b.closest("li"))});
+const lock=(li,on)=>{li.querySelectorAll("button[data-m],button[data-to]").forEach(x=>x.disabled=on);if(on)li.dataset.busy="1";else delete li.dataset.busy};
+// To the other tab, and back with Undo.
+document.addEventListener("click",async e=>{const b=e.target.closest("button[data-to]");if(!b)return;const li=b.closest("li");if(li.dataset.busy)return;
+const move=async to=>{let ok=false,why="";lock(li,true);try{const r=await fetch("/api/mode",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,to})});ok=r.ok;if(!ok)why=await r.text()}catch(_){}
+acts++;lock(li,false);if(ok)li.dataset.w=to;else say(why||S.failed,true);return ok};
+const to=b.dataset.to,from=li.dataset.w;if(!(await move(to)))return;count();toCard();
+say(to==="work"?S.movedWork:S.movedJudge,false,async()=>{if(li.dataset.busy||!(await move(from)))return;pin=li.dataset.k;putOff.delete(pin);count();toCard()})});
 document.addEventListener("click",async e=>{const b=e.target.closest("button[data-m]");if(!b)return;const li=b.closest("li");
 if(li.dataset.busy)return;const m=b.dataset.m;
 if(m==="merge"&&!(await ask(S.ask.replace("\\u0000",b.dataset.t),S.merge,S.note)))return;
 if(m==="close"&&!(await ask((b.dataset.r==="completed"?S.askDone:S.askSkip).replace("\\u0000",b.dataset.t),b.dataset.r==="completed"?S.closeDone:S.closeSkip,S.closeNote)))return;
-const lock=on=>{li.querySelectorAll("button[data-m]").forEach(x=>x.disabled=on);if(on)li.dataset.busy="1";else delete li.dataset.busy};
-const send=async mk=>{let ok=false,why="";try{const r=mk==="merge"
+const send=async mk=>{let ok=false,why="",week;try{const r=mk==="merge"
 ?await fetch("/api/merge",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,sha:b.dataset.sha})})
 :mk==="close"?await fetch("/api/close",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,reason:b.dataset.r})})
 :await fetch("/api/mark",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,mark:mk})});
-ok=r.ok;if(!ok)why=await r.text();}catch(_){}acts++;return[ok,why]};
-lock(true);const prev=li.dataset.m;const[ok,why]=await send(m);lock(false);
+ok=r.ok;if(!ok)why=await r.text();else week=(await r.json()).week;}catch(_){}acts++;return[ok,why,week]};
+lock(li,true);const prev=li.dataset.m;const[ok,why,week]=await send(m);lock(li,false);
 if(!ok){say(why||S.failed,true);return}
-if(m==="merge"||m==="close"){li.remove();count();toCard();say(m==="merge"?S.merged:b.dataset.r==="completed"?S.closedDone:S.closedSkip);return}
+if(m==="merge"||m==="close"){li.remove();const nw7=document.getElementById("n-week");if(nw7&&week!=null)nw7.textContent=week;count();toCard();say(m==="merge"?S.merged:b.dataset.r==="completed"?S.closedDone:S.closedSkip);return}
 li.dataset.m=m;count();toCard();
 // A sorting can be taken back once, right after: the same request with the card's earlier sorting.
-say(S[m],false,async()=>{if(li.dataset.busy)return;lock(true);const[ok2,why2]=await send(prev);lock(false);if(ok2){li.dataset.m=prev;if(prev==="todo"){pin=li.dataset.k;putOff.delete(pin)}count();toCard()}else say(why2||S.failed,true)})})
+say(S[m],false,async()=>{if(li.dataset.busy)return;lock(li,true);const[ok2,why2]=await send(prev);lock(li,false);if(ok2){li.dataset.m=prev;if(prev==="todo"){pin=li.dataset.k;putOff.delete(pin)}count();toCard()}else say(why2||S.failed,true)})})
 // The page draws every sorting; show only the chosen one (to do) and its counts from the start.
 ;
 // Anything new? Asked once a minute while the page is on screen, and on coming back to it. Reading it costs one row.
 // When the number moved, the fresh page is compared with this one card by card: the person's own buttons move it too,
 // and GitHub reports them back at any time, but then both show the same.
 const nw=document.getElementById("news");let rev=nw?Number(nw.dataset.rev):0,asked=Date.now(),busy=false;
-const shown=doc=>[...doc.querySelectorAll("li[data-k]")].map(li=>[li.dataset.k,li.dataset.m,li.dataset.v].join(" ")).sort().join("\\n");
+const shown=doc=>[...doc.querySelectorAll("li[data-k]")].map(li=>[li.dataset.k,li.dataset.m,li.dataset.w,li.dataset.v].join(" ")).sort().join("\\n");
 const news=async()=>{if(!nw||busy||document.hidden||!nw.firstChild.hidden||document.querySelector("li[data-busy]"))return;busy=true;asked=Date.now();const was=acts;
 try{const r=await fetch("/api/rev",{cache:"no-store"});const d=r.ok?await r.json():{};
 if(typeof d.rev==="number"&&d.rev!==rev){const p=await fetch("/",{cache:"no-store",headers:{"x-sente":"1"}});const doc=new DOMParser().parseFromString(p.ok?await p.text():"","text/html"),n=doc.getElementById("news");
@@ -421,7 +457,7 @@ if(nw){setInterval(news,60000);document.addEventListener("visibilitychange",()=>
 // Showing the changes redraws the page, but keeps the place: the card in view, cards put off, and the filters.
 nw.querySelector("button").onclick=()=>redraw()}
 const redraw=msg=>{const li=document.body.classList.contains("one")&&document.querySelector("li[data-k]:not([hidden])");
-try{sessionStorage.setItem("sente.keep",JSON.stringify({msg,pin:li?li.dataset.k:"",put:[...putOff],sg,ff,q:fq?fq.value:"",pr:fpr?fpr.value:"",rp:frepo?frepo.value:""}))}catch(_){}location.reload()};
+try{sessionStorage.setItem("sente.keep",JSON.stringify({msg,pg,md,pin:li?li.dataset.k:"",put:[...putOff],sg,ff,q:fq?fq.value:"",pr:fpr?fpr.value:"",rp:frepo?frepo.value:""}))}catch(_){}location.reload()};
 const sy=document.getElementById("sync");if(sy)sy.onclick=async()=>{sy.disabled=true;sy.textContent=S.syncing;let r=null,d={};
 try{r=await fetch("/api/refresh",{method:"POST",headers:{"x-sente":"1"}});if(r.ok)d=await r.json()}catch(_){}
 sy.disabled=false;sy.textContent=S.syncNow;
@@ -430,7 +466,7 @@ if(!r||!r.ok){say(r&&r.status===429?S.syncSoon:r&&r.status===401?await r.text():
 if(document.querySelector("li[data-busy]")||dlg.open){say(S.synced);news();return}
 redraw(d.done?S.synced:S.syncedPart)};
 try{const k=JSON.parse(sessionStorage.getItem("sente.keep")||"null");sessionStorage.removeItem("sente.keep");
-if(k){if(k.msg)say(k.msg);pin=k.pin;k.put.forEach(x=>putOff.add(x));if(fq)fq.value=k.q;if(fpr)fpr.value=k.pr;if(frepo){frepo.value=k.rp;if(frepo.selectedIndex<0)frepo.value=""}
+if(k){if(k.msg)say(k.msg);if(k.pg)pg=k.pg;if(k.md)md=k.md;pin=k.pin;k.put.forEach(x=>putOff.add(x));if(fq)fq.value=k.q;if(fpr)fpr.value=k.pr;if(frepo){frepo.value=k.rp;if(frepo.selectedIndex<0)frepo.value=""}
 sg=k.sg;document.querySelectorAll(".seg[data-seg]").forEach(x=>x.setAttribute("aria-pressed",String(x.dataset.seg===sg)));
 if([...document.querySelectorAll(".chip[data-ff]")].some(x=>x.dataset.ff===k.ff))pick(k.ff)}}catch(_){}
-showMode();showView();count()})();`;
+showPage();showMode();showView();count()})();`;

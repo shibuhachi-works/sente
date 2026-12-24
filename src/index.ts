@@ -7,8 +7,8 @@ import { isAllowed, wordList } from "./lib/allow.ts";
 import { trimDiff } from "./lib/diff.ts";
 import { readEvent, type Change } from "./lib/hook.ts";
 import { GITHUB, isHost } from "./lib/hosts.ts";
-import { LABELS, labelChanges, markOf, type Mark } from "./lib/labels.ts";
-import { groupOf, groupRows, type PrRow } from "./lib/prlist.ts";
+import { LABELS, labelChanges, markOf, MODE_LABELS, type Mark } from "./lib/labels.ts";
+import { groupOf, groupRows, type Mode, modeOf, type PrRow } from "./lib/prlist.ts";
 import { isLang, pickLang, type Lang } from "./lib/i18n.ts";
 import { APP_JS, type CardRow, homeBody, landing, layout, previewNote, signInAgain, isTheme, type Theme } from "./lib/page.ts";
 import { SAMPLE_LOGIN, SAMPLE_UID, sampleAction, sampleFiles, seedSamples } from "./lib/preview.ts";
@@ -103,18 +103,24 @@ async function revOf(env: Env, uid: number): Promise<number | null> {
   }
 }
 
+/** What the person cleared with sente's own buttons in the last 7 days; a card counts once. */
+const weekOf = (env: Env, uid: number) => env.DB.prepare(
+  "SELECT COUNT(*) AS n FROM (SELECT DISTINCT host, owner, repo, number FROM history WHERE user_id = ? AND at >= datetime('now', '-7 days') AND action IN ('merge', 'done', 'skip'))",
+).bind(uid);
+
 async function home(env: Env, s: Session | null, lang: Lang, theme: Theme): Promise<Response> {
   if (!s) return html(lang, landing(lang), theme);
   if (await needsSignIn(env, s.uid)) return html(lang, signInAgain(lang), theme);
   // Read before the cards: a change that lands in between is then announced rather than missed.
   const rev = await revOf(env, s.uid);
+  const week = (await weekOf(env, s.uid).first<{ n: number }>())?.n ?? 0;
   // Pull requests first, grouped by what they need; then the other cards. Held and waiting cards come too: the
   // page shows one sorting at a time, so they can be looked over and put back.
   const groups = groupRows(await prRows(env, s.uid));
   const cards = (await cardsOf(env, s.uid)).filter((c) => !c.is_pr);
   const isPreview = env.PREVIEW === "1";
   // uid 0: the made-up user has no picture on GitHub, so the page shows a letter instead.
-  const body = homeBody(lang, { login: s.login, uid: isPreview ? 0 : s.uid, groups, cards, rev, theme, urgent: wordList(env.URGENT_LABELS) });
+  const body = homeBody(lang, { login: s.login, uid: isPreview ? 0 : s.uid, groups, cards, rev, week, theme, urgent: wordList(env.URGENT_LABELS) });
   return html(lang, (isPreview ? previewNote(lang) : "") + body, theme);
 }
 
@@ -133,7 +139,7 @@ async function preview(req: Request, env: Env, path: string): Promise<Response> 
   if (at === "POST /api/refresh") return Response.json({ ok: true, done: true });
   if (at === "GET /auth/login") return new Response(null, { status: 302, headers: { location: "/" } });
   if (at === "GET /auth/logout") return html(langOf(req), previewNote(langOf(req)) + landing(langOf(req)), themeOf(req));
-  if (at === "POST /api/mark" || at === "POST /api/close" || at === "POST /api/merge") return sampleAction(req);
+  if (at === "POST /api/mark" || at === "POST /api/mode" || at === "POST /api/close" || at === "POST /api/merge") return sampleAction(req);
   if (at === "POST /api/files") {
     const r = await sampleAction(req);
     return r.ok ? Response.json(trimDiff(sampleFiles(), 0), { headers: { "cache-control": "no-store" } }) : r;
@@ -145,43 +151,79 @@ async function preview(req: Request, env: Env, path: string): Promise<Response> 
 const KEY_RE = /^([a-z]+):([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)#([0-9]+)$/;
 
 async function mark(req: Request, env: Env, s: Session): Promise<Response> {
-  if (req.headers.get("x-sente") !== "1") return new Response("forbidden", { status: 403 });
   const { key, mark } = (await req.json().catch(() => ({}))) as { key?: string; mark?: Mark };
-  const m = KEY_RE.exec(key || "");
-  if (!m || !isHost(m[1]) || m[1] !== GITHUB || !["hold", "wait", "todo"].includes(mark as string)) return new Response("bad request", { status: 400 });
-  const [, host, owner, repo, num] = m;
+  if (!["hold", "wait", "todo"].includes(mark as string)) return new Response("bad request", { status: 400 });
+  const own = await labelCard(req, env, s, key);
+  if (own instanceof Response) return own;
+  const { token, repo, n, where } = own;
+  // Work from GitHub's labels now, not the copy in D1: a person or an AI may have changed them since the last sync.
+  const labels = await currentLabels(token, repo, n);
+  const { add, remove } = labelChanges(labels, mark as Mark);
+  await addLabels(token, repo, n, add);
+  // Remove every sorting label except the one asked for, even one we did not see, so the card ends with one mark
+  // if another update added one in between. A label that is already gone is fine.
+  const keep = mark === "todo" ? null : LABELS[mark as "hold" | "wait"];
+  for (const l of Object.values(LABELS)) if (l !== keep) await removeLabel(token, repo, n, l, true);
+  const ours = Object.values(LABELS) as string[];
+  const next = labels.filter((l) => !ours.includes(l)).concat(keep ? [keep] : []);
+  await env.DB.batch([
+    ...saveLabels(env, where, next),
+    env.DB.prepare("INSERT INTO history (user_id, host, owner, repo, number, action) VALUES (?, ?, ?, ?, ?, ?)").bind(...where, mark as string),
+  ]);
+  return Response.json({ ok: true });
+}
+
+/** Move a card to the other tab. The choice is kept as a label only where it differs from the tab sente would pick
+ *  by itself, so a card moved back carries no leftover label and follows its state again. */
+async function moveMode(req: Request, env: Env, s: Session): Promise<Response> {
+  const { key, to } = (await req.json().catch(() => ({}))) as { key?: string; to?: Mode };
+  if (to !== "judge" && to !== "work") return new Response("bad request", { status: 400 });
+  const own = await labelCard(req, env, s, key);
+  if (own instanceof Response) return own;
+  const { token, repo, n, where } = own;
+  const row = await env.DB.prepare(
+    "SELECT c.is_pr, p.head_sha, p.merge_state, p.checks, p.review FROM cards c " +
+    "LEFT JOIN pr_status p ON p.user_id = c.user_id AND p.host = c.host AND p.owner = c.owner AND p.repo = c.repo AND p.number = c.number " +
+    "WHERE c.user_id = ? AND c.host = ? AND c.owner = ? AND c.repo = ? AND c.number = ?",
+  ).bind(...where).first<PrRow & { is_pr: number }>();
+  if (!row) return new Response("not found", { status: 404 });
+  const ours = Object.values(MODE_LABELS) as string[];
+  const labels = await currentLabels(token, repo, n);
+  const rest = labels.filter((l) => !ours.includes(l));
+  const want = modeOf(!!row.is_pr, rest, row.is_pr ? groupOf(row) : undefined) === to ? null : MODE_LABELS[to];
+  if (want && !labels.includes(want)) await addLabels(token, repo, n, [want]);
+  for (const l of ours) if (l !== want) await removeLabel(token, repo, n, l, true);
+  await env.DB.batch(saveLabels(env, where, want ? [...rest, want] : rest));
+  return Response.json({ ok: true });
+}
+
+type CardKey = readonly [uid: number, host: string, owner: string, repo: string, number: number];
+
+/** The card a label button was pressed on and a token to change it, or the refusal: only the user's own card, with a
+ *  recent repo check, in a repo where this person may change labels on GitHub. */
+async function labelCard(req: Request, env: Env, s: Session, key: unknown): Promise<Response | { token: string; repo: Repo; n: number; where: CardKey }> {
+  if (req.headers.get("x-sente") !== "1") return new Response("forbidden", { status: 403 });
+  const m = KEY_RE.exec(typeof key === "string" ? key : "");
+  if (!m || !isHost(m[1]) || m[1] !== GITHUB) return new Response("bad request", { status: 400 });
+  const where = [s.uid, m[1], m[2], m[3], Number(m[4])] as const;
   const row = await env.DB.prepare(
     `SELECT r.installation_id AS inst, r.can_write AS w, (${FRESH}) AS fresh FROM cards c ` +
     "JOIN repos r ON r.user_id = c.user_id AND r.host = c.host AND r.owner = c.owner AND r.name = c.repo " +
     "JOIN installations i ON i.user_id = r.user_id AND i.installation_id = r.installation_id " +
     "WHERE c.user_id = ? AND c.host = ? AND c.owner = ? AND c.repo = ? AND c.number = ?",
-  ).bind(s.uid, host, owner, repo, Number(num)).first<{ inst: number | null; w: number; fresh: number }>();
+  ).bind(...where).first<{ inst: number | null; w: number; fresh: number }>();
   if (!row || !row.inst) return new Response("not found", { status: 404 }); // only the user's own cards
   // Permissions older than ACCESS_DAYS are not trusted: GitHub may have taken them away since.
   if (!row.fresh) return new Response("sign in again", { status: 401 });
   // The App could change labels anywhere it is installed; act only where this person may change them on GitHub.
   if (!row.w) return new Response("you cannot change labels in this repo", { status: 403 });
-  const token = await installationToken(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY, row.inst);
-  // Work from GitHub's labels now, not the copy in D1: a person or an AI may have changed them since the last sync.
-  const labels = await currentLabels(token, { owner, name: repo }, Number(num));
-  const { add, remove } = labelChanges(labels, mark as Mark);
-  await addLabels(token, { owner, name: repo }, Number(num), add);
-  // Remove every sorting label except the one asked for, even one we did not see, so the card ends with one mark
-  // if another update added one in between. A label that is already gone is fine.
-  const keep = mark === "todo" ? null : LABELS[mark as "hold" | "wait"];
-  for (const l of Object.values(LABELS)) {
-    if (l !== keep) await removeLabel(token, { owner, name: repo }, Number(num), l, true);
-  }
-  const ours = Object.values(LABELS) as string[];
-  const next = labels.filter((l) => !ours.includes(l)).concat(mark === "todo" ? [] : [LABELS[mark as "hold" | "wait"]]).sort();
-  await env.DB.batch([
-    env.DB.prepare("UPDATE cards SET labels = ? WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(JSON.stringify(next), s.uid, host, owner, repo, Number(num)),
-    // A scan under way may have staged this card already; keep the new mark there too so the swap does not undo it.
-    env.DB.prepare("UPDATE cards_stage SET labels = ? WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(JSON.stringify(next), s.uid, host, owner, repo, Number(num)),
-    env.DB.prepare("INSERT INTO history (user_id, host, owner, repo, number, action) VALUES (?, ?, ?, ?, ?, ?)").bind(s.uid, host, owner, repo, Number(num), mark as string),
-  ]);
-  return Response.json({ ok: true });
+  return { token: await installationToken(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY, row.inst), repo: { owner: m[2], name: m[3] }, n: Number(m[4]), where };
 }
+
+/** Save a card's new labels. A scan under way may have staged the card already; the change goes there too, so the
+ *  swap does not undo it. */
+const saveLabels = (env: Env, where: CardKey, labels: string[]) => ["cards", "cards_stage"].map((t) =>
+  env.DB.prepare(`UPDATE ${t} SET labels = ? WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?`).bind(JSON.stringify([...labels].sort()), ...where));
 
 /** Read this user's repos from GitHub now, when they press the button. At most once a minute per person, counted from
  *  the last sync of any kind: one run makes at most 45 requests, so this stays well under GitHub's hourly limit. */
@@ -243,12 +285,13 @@ async function close(req: Request, env: Env, s: Session): Promise<Response> {
     return new Response("GitHub did not close it", { status: 502 });
   }
   const where = [s.uid, host, owner, repo, n] as const;
-  await env.DB.batch([
+  const saved = await env.DB.batch<{ n: number }>([
     // Like a merge, the staged copy of a scan under way is left to that scan's own closed-item pass.
     env.DB.prepare("DELETE FROM cards WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(...where),
     env.DB.prepare("INSERT INTO history (user_id, host, owner, repo, number, action) VALUES (?, ?, ?, ?, ?, ?)").bind(...where, reason === "completed" ? "done" : "skip"),
+    weekOf(env, s.uid),
   ]);
-  return Response.json({ ok: true });
+  return Response.json({ ok: true, week: saved.at(-1)?.results?.[0]?.n });
 }
 
 /** The changed files of one of this user's open PRs, read from GitHub when they open its preview. Needs fresh
@@ -337,14 +380,15 @@ async function merge(req: Request, env: Env, s: Session): Promise<Response> {
     return new Response(e instanceof Error && e.message.startsWith("GitHub 409") ? "this pull request changed; reload the page" : "GitHub did not merge it", { status: 409 });
   }
   const where = [s.uid, host, owner, repo, n] as const;
-  await env.DB.batch([
+  const saved = await env.DB.batch<{ n: number }>([
     env.DB.prepare("DELETE FROM cards WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(...where),
     // The staged copy of a scan under way is left alone: the scan's own closed-item pass takes the merged PR out
     // and counts it, so the next page is still worked out right.
     env.DB.prepare("DELETE FROM pr_status WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?").bind(...where),
     env.DB.prepare("INSERT INTO history (user_id, host, owner, repo, number, action) VALUES (?, ?, ?, ?, ?, 'merge')").bind(...where),
+    weekOf(env, s.uid),
   ]);
-  return Response.json({ ok: true });
+  return Response.json({ ok: true, week: saved.at(-1)?.results?.[0]?.n });
 }
 
 /** Bring one user's cards closer to GitHub within a request budget.
@@ -755,6 +799,10 @@ export default {
     if (req.method === "POST" && url.pathname === "/api/mark") {
       if (!s) return new Response("sign in first", { status: 401 });
       return mark(req, env, s);
+    }
+    if (req.method === "POST" && url.pathname === "/api/mode") {
+      if (!s) return new Response("sign in first", { status: 401 });
+      return moveMode(req, env, s);
     }
     if (req.method === "POST" && url.pathname === "/api/close") {
       if (!s) return new Response("sign in first", { status: 401 });

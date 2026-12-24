@@ -8,6 +8,12 @@ export const LABELS: Record<Exclude<Mark, "todo">, string> = {
   wait: "cc-wait", // waiting on someone else
 };
 
+/** Put on a card only when a person moved it to the other tab than the one sente would pick (see modeOf). */
+export const MODE_LABELS = { judge: "cc-judge", work: "cc-work" } as const;
+
+/** Every label sente itself puts on cards. */
+export const OURS: readonly string[] = [...Object.values(LABELS), ...Object.values(MODE_LABELS)];
+
 /** The mark a card has, from its labels. */
 export function markOf(labels: readonly string[]): Mark {
   if (labels.includes(LABELS.hold)) return "hold";

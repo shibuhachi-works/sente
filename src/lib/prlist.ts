@@ -2,6 +2,7 @@
 
 import { kindOf } from "./cards.ts";
 import { DICT, type Dict } from "./i18n.ts";
+import { MODE_LABELS } from "./labels.ts";
 
 export type PrRow = {
   host: string; owner: string; repo: string; number: number; title: string; url: string; labels: string; created_at: string;
@@ -26,14 +27,25 @@ export function groupOf(r: PrRow): Group {
 /** judge: only needs looking at and deciding. work: needs hands on it. */
 export type Mode = "judge" | "work";
 
-/** Which tab a card goes in, from its labels and, for a PR, its group. A decision is always a judge card. A PR is
+/** Which tab a card goes in, from its labels and, for a PR, its group. A person's own choice (cc-judge, cc-work)
+ *  comes first. Otherwise a decision is always a judge card. A PR is
  *  one too when it can be merged now, or is labelled merge-ready and nothing on it needs fixing. The rest is work:
  *  PRs to fix or still to review, human tasks and other issues. */
 export function modeOf(isPr: boolean, labels: readonly string[], group?: Group): Mode {
+  if (labels.includes(MODE_LABELS.work)) return "work";
+  if (labels.includes(MODE_LABELS.judge)) return "judge";
   const kind = kindOf(isPr, labels);
   if (kind === "decision") return "judge";
   if (isPr && (group === "ready" || (group !== "fix" && kind === "merge"))) return "judge";
   return "work";
+}
+
+/** A rough time for working through a change of this many lines, in minutes. Only a rule of thumb, to tell a short
+ *  job from a long one; null when the size is not known (issues, and PRs not read yet). */
+export function estimate(r: { head_sha: string | null; additions: number | null; deletions: number | null }): number | null {
+  if (!r.head_sha) return null;
+  const lines = (r.additions ?? 0) + (r.deletions ?? 0);
+  return lines <= 30 ? 10 : lines <= 100 ? 20 : lines <= 300 ? 45 : lines <= 800 ? 90 : 180;
 }
 
 /** Groups in display order. Ready PRs go smallest change first (quick to check, less likely to conflict with
