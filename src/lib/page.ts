@@ -112,7 +112,7 @@ li[data-m=hold] .b-hold,li[data-m=wait] .b-wait,li[data-m=todo] .b-todo{display:
 
 /** Strings the script needs, as a JSON block (not executed, so the page keeps script-src 'self'). */
 function scriptStrings(t: Dict): string {
-  const s = { show: t.showChanges, hide: t.hideChanges, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), askDone: t.confirmClose("\u0000"), askSkip: t.confirmSkip("\u0000"), closeDone: t.closeDone, closeSkip: t.closeSkip, closedDone: t.closedDone, closedSkip: t.closedSkip, closeNote: t.confirmCloseNote, merged: t.doneMerge, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed, left: t.left("\u0001"), syncNow: t.syncNow, syncing: t.syncing, synced: t.synced, syncedPart: t.syncedPart, syncSoon: t.syncSoon, syncFailed: t.syncFailed, more50: t.showMore("\u0001"), askAi: t.askAi, askHead: t.askHead, askPr: t.askPr, askIssue: t.askIssue, copied: t.copied, copyFailed: t.copyFailed, noMatch: t.noMatch, allDone: t.allDone };
+  const s = { show: t.showChanges, hide: t.hideChanges, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), askDone: t.confirmClose("\u0000"), askSkip: t.confirmSkip("\u0000"), closeDone: t.closeDone, closeSkip: t.closeSkip, closedDone: t.closedDone, closedSkip: t.closedSkip, closeNote: t.confirmCloseNote, merged: t.doneMerge, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed, left: t.left("\u0001"), syncNow: t.syncNow, syncing: t.syncing, synced: t.synced, syncedPart: t.syncedPart, syncSoon: t.syncSoon, syncFailed: t.syncFailed, more50: t.showMore("\u0001"), askAi: t.askAi, askHead: t.askHead, askNote: t.askNote, askPr: t.askPr, askIssue: t.askIssue, copied: t.copied, copyFailed: t.copyFailed, noMatch: t.noMatch, allDone: t.allDone };
   return JSON.stringify(s).replace(/</g, "\\u003c");
 }
 
@@ -371,8 +371,9 @@ document.documentElement.dataset.theme=a.dataset.themeTo;document.querySelectorA
 try{await fetch(a.href,{redirect:"manual"})}catch(_){say(S.failed,true)}});
 // Only copies: sente never starts an AI by itself.
 document.addEventListener("click",async e=>{const b=e.target.closest("button[data-ask]");if(!b)return;const li=b.closest("li"),a=li.querySelector(".rt"),n=li.dataset.k.split("#")[1];
-const put={"\u0001":li.dataset.repo,"\u0002":li.dataset.pr==="1"?S.askPr:S.askIssue,"\u0003":n,"\u0004":a.textContent};
-const text=S.askHead.replace(/[\u0001-\u0004]/g,c=>put[c])+"\\n"+(a.href?a.href+"\\n":"")+"\\n"+S.askAi[b.dataset.ask];
+// No title here: on a public repo anyone can write one, and this text goes to an AI as the person's own words.
+const put={"\u0001":li.dataset.repo,"\u0002":li.dataset.pr==="1"?S.askPr:S.askIssue,"\u0003":n};
+const text=S.askHead.replace(/[\u0001-\u0003]/g,c=>put[c])+"\\n"+(a.href?a.href+"\\n":"")+"\\n"+S.askAi[b.dataset.ask]+"\\n\\n"+S.askNote;
 try{await navigator.clipboard.writeText(text);say(S.copied)}catch(_){say(S.copyFailed,true)}});
 const diffs=new WeakMap();
 const showDiff=async(b,li)=>{const box=li.querySelector(".diff");if(!box)return;
