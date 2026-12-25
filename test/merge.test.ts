@@ -31,7 +31,7 @@ function fakeD1() {
   };
 }
 
-async function setup({ canMerge = 1, shown = SHA, liveSha = SHA, liveState = "clean", repoSettings = {} as Record<string, boolean>, permissionNow = "write", protectedBranch = false, rules = [] as unknown[], branchStatus = 200, rulesStatus = 200, rulesMessage = "", baseAfter = "main", liveChecks = "success", liveReview = "clean" } = {}) {
+async function setup({ canMerge = 1, shown = SHA, liveSha = SHA, liveState = "clean", repoSettings = {} as Record<string, boolean>, permissionNow = "write", protectedBranch = false, rules = [] as unknown[], branchStatus = 200, rulesStatus = 200, rulesMessage = "", baseAfter = "main", liveChecks = "success", liveReview = "clean", state = "open" } = {}) {
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const { db, DB } = fakeD1();
   db.exec("INSERT INTO users (id, login) VALUES (1, 'me')");
@@ -46,7 +46,7 @@ async function setup({ canMerge = 1, shown = SHA, liveSha = SHA, liveState = "cl
     const u = new URL(String(input));
     calls.push(`${init?.method || "GET"} ${u.pathname}`);
     if (u.pathname.endsWith("/access_tokens")) return Response.json({ token: "t" });
-    if (u.pathname === "/repos/me/big/pulls/7") { pullReads++; return Response.json({ state: "open", head: { sha: liveSha }, base: { ref: pullReads > 1 ? baseAfter : "main" }, mergeable_state: liveState }); }
+    if (u.pathname === "/repos/me/big/pulls/7") { pullReads++; return Response.json({ state, head: { sha: liveSha }, base: { ref: pullReads > 1 ? baseAfter : "main" }, mergeable_state: liveState }); }
     if (u.pathname === "/repos/me/big/branches/main") return branchStatus === 200 ? Response.json({ protected: protectedBranch }) : new Response("no", { status: branchStatus });
     if (u.pathname === "/repos/me/big/rules/branches/main") return rulesStatus === 200 ? Response.json(rules) : Response.json({ message: rulesMessage }, { status: rulesStatus });
     if (u.pathname === `/repos/me/big/commits/${liveSha}/check-runs`) return Response.json({ total_count: 1, check_runs: [{ status: "completed", conclusion: liveChecks }] });
@@ -86,6 +86,16 @@ test("no merge when the PR moved on since the page was drawn", async () => {
   const t = await setup({ liveSha: "b".repeat(40) });
   assert.equal((await t.press({ key, sha: SHA })).status, 409);
   assert.equal(t.merged(), false);
+});
+
+test("a PR already merged on GitHub, or already off the list, answers 410 so the page takes the card out", async () => {
+  const t = await setup({ state: "closed" });
+  assert.equal((await t.press({ key, sha: SHA })).status, 410);
+  assert.equal(t.merged(), false);
+  assert.equal((t.db.prepare("SELECT (SELECT COUNT(*) FROM cards) + (SELECT COUNT(*) FROM pr_status) + (SELECT COUNT(*) FROM history) AS n").get() as { n: number }).n, 0);
+  const before = t.calls.length;
+  assert.equal((await t.press({ key, sha: SHA })).status, 410);
+  assert.equal(t.calls.length, before, "GitHub is not asked about a card that is gone");
 });
 
 test("no merge when the button's commit is not the one sente showed", async () => {

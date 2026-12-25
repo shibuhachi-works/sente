@@ -121,7 +121,7 @@ li[data-m=hold] .b-hold,li[data-m=wait] .b-wait,li[data-m=todo] .b-todo{display:
 
 /** Strings the script needs, as a JSON block (not executed, so the page keeps script-src 'self'). */
 function scriptStrings(t: Dict): string {
-  const s = { show: t.showChanges, hide: t.hideChanges, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), askDone: t.confirmClose("\u0000"), askSkip: t.confirmSkip("\u0000"), closeDone: t.closeDone, closeSkip: t.closeSkip, closedDone: t.closedDone, closedSkip: t.closedSkip, closeNote: t.confirmCloseNote, merged: t.doneMerge, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed, left: t.left("\u0001"), movedWork: t.movedWork, movedJudge: t.movedJudge, groups: { ready: t.groupReady, fix: t.groupFix, waiting: t.groupWaiting, other: t.others, hold: t.hold, wait: t.wait }, syncNow: t.syncNow, syncing: t.syncing, synced: t.synced, syncedPart: t.syncedPart, syncSoon: t.syncSoon, syncFailed: t.syncFailed, more50: t.showMore("\u0001"), askAi: t.askAi, askHead: t.askHead, askNote: t.askNote, askPr: t.askPr, askIssue: t.askIssue, copied: t.copied, copyFailed: t.copyFailed, noMatch: t.noMatch, allDone: t.allDone };
+  const s = { show: t.showChanges, hide: t.hideChanges, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), askDone: t.confirmClose("\u0000"), askSkip: t.confirmSkip("\u0000"), closeDone: t.closeDone, closeSkip: t.closeSkip, closedDone: t.closedDone, closedSkip: t.closedSkip, closeNote: t.confirmCloseNote, merged: t.doneMerge, gone: t.gone, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed, left: t.left("\u0001"), movedWork: t.movedWork, movedJudge: t.movedJudge, groups: { ready: t.groupReady, fix: t.groupFix, waiting: t.groupWaiting, other: t.others, hold: t.hold, wait: t.wait }, syncNow: t.syncNow, syncing: t.syncing, synced: t.synced, syncedPart: t.syncedPart, syncSoon: t.syncSoon, syncFailed: t.syncFailed, more50: t.showMore("\u0001"), askAi: t.askAi, askHead: t.askHead, askNote: t.askNote, askPr: t.askPr, askIssue: t.askIssue, copied: t.copied, copyFailed: t.copyFailed, noMatch: t.noMatch, allDone: t.allDone };
   return JSON.stringify(s).replace(/</g, "\\u003c");
 }
 
@@ -411,13 +411,15 @@ document.addEventListener("click",async e=>{const b=e.target.closest("button[dat
 const put={"\u0001":li.dataset.repo,"\u0002":li.dataset.pr==="1"?S.askPr:S.askIssue,"\u0003":n};
 const text=S.askHead.replace(/[\u0001-\u0003]/g,c=>put[c])+"\\n"+(a.href?a.href+"\\n":"")+"\\n"+S.askAi[b.dataset.ask]+"\\n\\n"+S.askNote;
 try{await navigator.clipboard.writeText(text);say(S.copied)}catch(_){say(S.copyFailed,true)}});
+// 410: the card was merged or closed after this page was drawn. Take it out like a finished one.
+const dropCard=li=>{li.remove();count();toCard();say(S.gone)};
 const diffs=new WeakMap();
 const showDiff=async(b,li)=>{const box=li.querySelector(".diff");if(!box)return;
 if(!box.hidden){box.hidden=true;b.textContent=S.show;b.setAttribute("aria-expanded","false");return}
 box.hidden=false;b.textContent=S.hide;b.setAttribute("aria-expanded","true");if(diffs.has(li))return;
 box.textContent="";const w=document.createElement("p");w.className="nt";w.textContent=S.loading;box.append(w);
 let d=null,why="";try{const r=await fetch("/api/files",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k})});
-if(r.ok)d=await r.json();else why=await r.text()}catch(_){}
+if(r.status===410){dropCard(li);return}if(r.ok)d=await r.json();else why=await r.text()}catch(_){}
 box.textContent="";if(!d){const e=document.createElement("p");e.className="nt";e.textContent=why||S.failed;box.append(e);return}
 diffs.set(li,d);const el=(t,c,x)=>{const n=document.createElement(t);if(c)n.className=c;if(x!=null)n.textContent=x;return n};
 for(const f of d.files){const df=el("div","df");const h=el("div","dh");h.append(el("span","",f.from?f.from+" → "+f.name:f.name),el("span","st",f.status),el("span","a","+"+f.add),el("span","d","-"+f.del));df.append(h);
@@ -428,25 +430,26 @@ document.addEventListener("click",e=>{const b=e.target.closest("button[data-diff
 const lock=(li,on)=>{li.querySelectorAll("button[data-m],button[data-to]").forEach(x=>x.disabled=on);if(on)li.dataset.busy="1";else delete li.dataset.busy};
 // To the other tab, and back with Undo.
 document.addEventListener("click",async e=>{const b=e.target.closest("button[data-to]");if(!b)return;const li=b.closest("li");if(li.dataset.busy)return;
-const move=async to=>{let ok=false,why="";lock(li,true);try{const r=await fetch("/api/mode",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,to})});ok=r.ok;if(!ok)why=await r.text()}catch(_){}
-acts++;lock(li,false);if(ok)li.dataset.w=to;else say(why||S.failed,true);return ok};
+const move=async to=>{let ok=false,why="",no=false;lock(li,true);try{const r=await fetch("/api/mode",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,to})});ok=r.ok;no=r.status===410;if(!ok)why=await r.text()}catch(_){}
+acts++;lock(li,false);if(no)dropCard(li);else if(ok)li.dataset.w=to;else say(why||S.failed,true);return ok};
 const to=b.dataset.to,from=li.dataset.w;if(!(await move(to)))return;count();toCard();
 say(to==="work"?S.movedWork:S.movedJudge,false,async()=>{if(li.dataset.busy||!(await move(from)))return;pin=li.dataset.k;putOff.delete(pin);count();toCard()})});
 document.addEventListener("click",async e=>{const b=e.target.closest("button[data-m]");if(!b)return;const li=b.closest("li");
 if(li.dataset.busy)return;const m=b.dataset.m;
 if(m==="merge"&&!(await ask(S.ask.replace("\\u0000",b.dataset.t),S.merge,S.note)))return;
 if(m==="close"&&!(await ask((b.dataset.r==="completed"?S.askDone:S.askSkip).replace("\\u0000",b.dataset.t),b.dataset.r==="completed"?S.closeDone:S.closeSkip,S.closeNote)))return;
-const send=async mk=>{let ok=false,why="",week;try{const r=mk==="merge"
+const send=async mk=>{let ok=false,why="",week,no=false;try{const r=mk==="merge"
 ?await fetch("/api/merge",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,sha:b.dataset.sha})})
 :mk==="close"?await fetch("/api/close",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,reason:b.dataset.r})})
 :await fetch("/api/mark",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,mark:mk})});
-ok=r.ok;if(!ok)why=await r.text();else week=(await r.json()).week;}catch(_){}acts++;return[ok,why,week]};
-lock(li,true);const prev=li.dataset.m;const[ok,why,week]=await send(m);lock(li,false);
+ok=r.ok;no=r.status===410;if(!ok)why=await r.text();else week=(await r.json()).week;}catch(_){}acts++;return[ok,why,week,no]};
+lock(li,true);const prev=li.dataset.m;const[ok,why,week,no]=await send(m);lock(li,false);
+if(no){dropCard(li);return}
 if(!ok){say(why||S.failed,true);return}
 if(m==="merge"||m==="close"){li.remove();const nw7=document.getElementById("n-week");if(nw7&&week!=null)nw7.textContent=week;count();toCard();say(m==="merge"?S.merged:b.dataset.r==="completed"?S.closedDone:S.closedSkip);return}
 li.dataset.m=m;count();toCard();
 // A sorting can be taken back once, right after: the same request with the card's earlier sorting.
-say(S[m],false,async()=>{if(li.dataset.busy)return;lock(li,true);const[ok2,why2]=await send(prev);lock(li,false);if(ok2){li.dataset.m=prev;if(prev==="todo"){pin=li.dataset.k;putOff.delete(pin)}count();toCard()}else say(why2||S.failed,true)})})
+say(S[m],false,async()=>{if(li.dataset.busy)return;lock(li,true);const[ok2,why2,,no2]=await send(prev);lock(li,false);if(no2)dropCard(li);else if(ok2){li.dataset.m=prev;if(prev==="todo"){pin=li.dataset.k;putOff.delete(pin)}count();toCard()}else say(why2||S.failed,true)})})
 // The page draws every sorting; show only the chosen one (to do) and its counts from the start.
 ;
 // Anything new? Asked once a minute while the page is on screen, and on coming back to it. Reading it costs one row.

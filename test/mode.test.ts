@@ -63,7 +63,7 @@ test("a move is refused without the page's header, a known tab, the person's own
   const { call } = setup(), key = "github:me/app#5";
   assert.equal((await call("/api/mode", { key, to: "judge" }, {})).status, 403);
   assert.equal((await call("/api/mode", { key, to: "x" })).status, 400);
-  assert.equal((await call("/api/mode", { key: "github:me/app#99", to: "judge" })).status, 404);
+  assert.equal((await call("/api/mode", { key: "github:me/app#99", to: "judge" })).status, 410);
   const ro = setup(0);
   assert.equal((await ro.call("/api/mode", { key, to: "judge" })).status, 403);
   assert.deepEqual([...ro.gh[5]], ["bug"]);
