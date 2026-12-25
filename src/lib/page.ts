@@ -62,7 +62,12 @@ dialog{border:0;border-radius:22px;padding:22px;background:var(--card);color:var
 dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weight:700}dialog small{color:var(--mut)}
 .dacts{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}.dacts button{min-height:48px;border-radius:14px;padding:0 18px;font-weight:900;border:2px solid var(--line);background:var(--card)}
 .dacts .b-merge{border-color:var(--org);background:var(--org);color:#fff}
-.land{text-align:center;padding:40px 20px}.land h1{font-size:40px;margin:0;font-weight:900;color:var(--link)}
+.land{text-align:center;padding:40px 20px}
+.ai .lead{font-weight:800}.ai .app{display:flex;flex-direction:column;gap:2px;margin:16px 0}.ai .app b{font-size:20px}.ai .app small,.conns small{color:var(--mut)}
+.ai .can{text-align:left;max-width:520px;margin:0 auto;padding-left:20px;line-height:1.7}.ai .dacts{justify-content:center}
+.addr{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;overflow-x:auto;user-select:all}
+.conns{list-style:none;padding:0;margin:8px 0 0}.conns li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.conns li small{flex:1 1 200px}.conns button{min-height:40px;border-radius:12px;padding:0 14px;font-weight:800;border:2px solid var(--line);background:var(--card);color:var(--ink)}.land h1{font-size:40px;margin:0;font-weight:900;color:var(--link)}
 .cta{display:inline-flex;align-items:center;min-height:52px;margin-top:18px;padding:0 24px;border-radius:14px;background:var(--org);color:#fff;font-weight:900;text-decoration:none;font-size:17px}
 .hmain{flex:1;min-width:0}.sync{margin-top:8px;min-height:40px;border:1px solid rgba(255,255,255,.45);border-radius:999px;background:transparent;color:#fff;padding:0 16px;font-weight:700;font-size:14px}
 .acct{position:relative;align-self:flex-start}.acct summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;padding:4px 10px 4px 4px;border-radius:999px;background:rgba(255,255,255,.12)}
@@ -143,6 +148,7 @@ function accountMenu(lang: Lang, login: string, uid: number, theme: Theme): stri
     `<a href="https://github.com/${encodeURIComponent(login)}" ${EXT}>${esc(t.githubProfile)}</a>` +
     `<p class="ml">${esc(t.language)}</p><div class="langs">${langs}</div>` +
     `<p class="ml">${esc(t.theme)}</p><div class="langs">${themes}</div>` +
+    `<a href="/connections">${esc(t.ai.menu)}</a>` +
     `<a class="out" href="/auth/logout">${esc(t.signOut)}</a></div></details>`;
 }
 

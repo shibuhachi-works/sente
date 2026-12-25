@@ -1,4 +1,4 @@
-// sente (working name): one Worker for the page, the API, the GitHub webhook and, later, the MCP endpoint.
+// sente (working name): one Worker for the page, the API, the GitHub webhook and the MCP endpoint (src/ai.ts).
 
 import { readSession, signSession, verifyWebhook, type Session } from "./lib/crypto.ts";
 import { type Access, addLabels, branchGuarded, mergeRole, getPull, mergePull, closeIssue, pullFiles, canRead, prState, type PrState, Budget, BudgetExhausted, currentLabels, installationRepos, installationToken, closedPage, issuesPage, loginUser, PAGE, removeLabel, type Repo } from "./lib/github.ts";
@@ -11,6 +11,7 @@ import { LABELS, labelChanges, markOf, MODE_LABELS, type Mark } from "./lib/labe
 import { groupOf, groupRows, type Mode, modeOf, type PrRow } from "./lib/prlist.ts";
 import { isLang, pickLang, type Lang } from "./lib/i18n.ts";
 import { APP_JS, type CardRow, homeBody, landing, layout, previewNote, signInAgain, isTheme, type Theme } from "./lib/page.ts";
+import { aiRoute, sweepAi } from "./ai.ts";
 import { SAMPLE_LOGIN, SAMPLE_UID, sampleAction, sampleFiles, seedSamples } from "./lib/preview.ts";
 
 export interface Env {
@@ -64,8 +65,10 @@ const CSP = "default-src 'none'; script-src 'self'; img-src https://avatars.gith
 
 const cookie = (req: Request, name: string) => (req.headers.get("cookie") || "").split(/;\s*/).find((c) => c.startsWith(name + "="))?.slice(name.length + 1) ?? null;
 const setCookie = (name: string, value: string, maxAge: number) => `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
-const html = (lang: Lang, body: string, theme: Theme) =>
-  new Response(layout(lang, body, SOURCE_URL, theme), { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": CSP } });
+const html = (lang: Lang, body: string, theme: Theme, formAction = "") =>
+  new Response(layout(lang, body, SOURCE_URL, theme), { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": formAction ? CSP.replace("form-action 'self'", `form-action 'self' ${formAction}`) : CSP } });
+/** Where sign-in may send the person back to: only the page that asks to connect an AI, or the connections page. */
+const nextOk = (v: string | null): v is string => !!v && v.length < 3000 && (v.startsWith("/oauth/authorize?") || v === "/connections") && !/[\\\s]/.test(v);
 /** The colours the person chose in this browser; the device's own unless they did. */
 const themeOf = (req: Request): Theme => { const c = cookie(req, "sente_theme"); return isTheme(c) ? c : "auto"; };
 const langOf = (req: Request): Lang => pickLang(cookie(req, "sente_lang"), req.headers.get("accept-language"));
@@ -759,10 +762,22 @@ export default {
 
     if (req.method === "GET" && url.pathname === "/") return home(env, s, langOf(req), themeOf(req));
 
+    // Letting the person's AI read their cards: OAuth and the MCP endpoint (src/ai.ts).
+    const ai = await aiRoute(req, env, url, {
+      session: s, lang: langOf(req), page: (body, formAction) => html(langOf(req), body, themeOf(req), formAction),
+      needsSignIn: (uid) => needsSignIn(env, uid), prRows: (uid) => prRows(env, uid), cardsOf: (uid) => cardsOf(env, uid),
+    });
+    if (ai) return ai;
+
     if (req.method === "GET" && url.pathname === "/auth/login") {
       const state = crypto.randomUUID();
       const to = `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(env.GITHUB_CLIENT_ID)}&state=${state}`;
-      return new Response(null, { status: 302, headers: { location: to, "set-cookie": setCookie("sente_state", state, 600) } });
+      const h = new Headers({ location: to });
+      h.append("set-cookie", setCookie("sente_state", state, 600));
+      // Come back to the AI's connect page after signing in, if that is where the person started.
+      const next = url.searchParams.get("next");
+      h.append("set-cookie", setCookie("sente_next", nextOk(next) ? encodeURIComponent(next) : "", nextOk(next) ? 600 : 0));
+      return new Response(null, { status: 302, headers: h });
     }
     if (req.method === "GET" && url.pathname === "/auth/callback") {
       const state = url.searchParams.get("state");
@@ -779,9 +794,12 @@ export default {
       // within what is left of this invocation's budget (sign-in itself made u.requests requests); the cron does the rest.
       if (u.installations.length) ctx.waitUntil(syncUser(env, u.id, budgetOf(env, u.requests), dbBudgetOf(env, 4)).catch(() => undefined));
       const v = await signSession(env.SESSION_SECRET, { uid: u.id, login: u.login, exp: Date.now() + ACCESS_DAYS * DAY });
-      const h = new Headers({ location: "/" });
+      let next: string | null = null;
+      try { next = decodeURIComponent(cookie(req, "sente_next") || ""); } catch { /* not ours */ }
+      const h = new Headers({ location: nextOk(next) ? next : "/" });
       h.append("set-cookie", setCookie("sente", v, ACCESS_DAYS * 86_400));
       h.append("set-cookie", setCookie("sente_state", "", 0));
+      h.append("set-cookie", setCookie("sente_next", "", 0));
       return new Response(null, { status: 302, headers: h });
     }
     if (req.method === "GET" && url.pathname === "/auth/logout") {
@@ -835,7 +853,10 @@ export default {
     if (env.PREVIEW === "1") return; // made-up cards are not on GitHub
     // One budget for the whole run; users whose copy is oldest go first, so everyone moves forward over runs.
     const budget = budgetOf(env);
-    const dbBudget = dbBudgetOf(env, 1); // the query below
+    // Once an hour, clear expired AI codes and connections first (one batch).
+    const sweep = new Date().getUTCMinutes() < 10;
+    if (sweep) await sweepAi(env.DB).catch(() => undefined);
+    const dbBudget = dbBudgetOf(env, sweep ? 2 : 1); // the query below
     const users = await env.DB.prepare(
       // Only users whose repo access was checked at a recent login (see ACCESS_DAYS).
       "SELECT u.id, u.login FROM users u LEFT JOIN repos r ON r.user_id = u.id " +
