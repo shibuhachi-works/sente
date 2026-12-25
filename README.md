@@ -9,12 +9,20 @@ Every morning it lines up the pull requests, issues and decisions across all you
 
 ## How it works
 
-- **One Cloudflare Worker** serves the page, the API, the GitHub webhook and (later) an MCP endpoint for AI agents.
+- **One Cloudflare Worker** serves the page, the API, the GitHub webhook and an MCP endpoint for AI agents.
 - **D1** keeps a copy of your cards (issue and PR titles, labels, scores). The page reads D1, not GitHub, so it stays fast and within API limits.
 - **A GitHub App** with these permissions: Issues and Pull requests (read and write, for labels and comments), Contents (read and write, only to merge a PR when you press its Merge button), Checks and Commit statuses (read, to show test results), Metadata (read). No access to Actions or settings. sente merges only when a person presses Merge, never on its own or from the cron, and only if the PR's head is still the commit you saw and its tests and review, read again at that moment, still put it in the ready group. On a branch with protection rules or rulesets, sente does not merge at all (merge it on GitHub), because the merge runs as the App and the App may be allowed where you are not.
 - **Changes show up as they happen.** GitHub tells sente about them by webhook: a new, edited, labelled or closed issue or PR is taken from the event itself, and when checks or a review finish, only that PR is read again. A sync every 10 minutes catches whatever a webhook missed. An open page asks once a minute whether anything changed and offers to show it; it never reorders by itself.
 - **Labels are the source of truth.** Putting a card on hold adds `cc-hold`; waiting on someone adds `cc-wait`; moving a card to the other tab adds `cc-judge` or `cc-work`. Any human or AI sees the same state on GitHub.
 - **No stored tokens.** The App's private key lives in Worker secrets; short-lived installation tokens are created per use and never saved. Login is a signed cookie.
+
+## Let your AI read your cards (MCP)
+
+`/mcp` on your sente is an MCP endpoint (Streamable HTTP) with two read-only tools: `list_cards` (your open PRs and issues in sente's order, filtered by tab, sorting, repo or type) and `get_card` (one card with its review, tests and size). It cannot merge, close, label or reach GitHub; it reads the same rows as the page, through the same repo-access check.
+
+Connecting uses OAuth: sente is its own authorization server (dynamic client registration, PKCE S256, no client secrets). When you add the address to an AI, for example `claude mcp add --transport http sente https://<your sente>/mcp` in Claude Code or a custom connector in claude.ai, it opens sente, you sign in with GitHub and allow it. Account menu → Connect an AI lists the AIs you allowed and ends any of them at once.
+
+Tokens are stored only as SHA-256 hashes. An access token lives one hour; a refresh token turns over at each use, and using an old one again ends the connection. A connection may make 60 calls a minute. Titles, labels and logins are handed over with a note that other people wrote them and they are data, not instructions.
 
 ## Develop
 

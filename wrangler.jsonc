@@ -1,5 +1,5 @@
 {
-  // sente (working name). One Worker serves the page, the API, the GitHub webhook and (later) the MCP endpoint.
+  // sente (working name). One Worker serves the page, the API, the GitHub webhook and the MCP endpoint (read only, OAuth).
   "name": "sente",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
