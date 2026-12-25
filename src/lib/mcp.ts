@@ -5,7 +5,7 @@
 import { kindOf } from "./cards.ts";
 import { DICT } from "./i18n.ts";
 import { markOf, type Mark } from "./labels.ts";
-import { facts, groupOf, modeOf, type Group, type Mode, type PrRow } from "./prlist.ts";
+import { facts, groupOf, groupRows, modeOf, type Group, type Mode, type PrRow } from "./prlist.ts";
 import { scoreOf } from "./score.ts";
 import type { CardRow } from "./page.ts";
 
@@ -81,10 +81,20 @@ function see(r: Row, login: string, urgentLabels: string[], now: number): Seen {
   };
 }
 
-/** Every card of the person, PRs and issues, in sente's order (highest points first, then oldest). */
+/** Every card of the person, PRs and issues, in the order the page goes through them one by one: the page's own
+ *  list order (ready PRs smallest first, then PRs to fix, PRs waiting and other cards, each oldest first, urgent and
+ *  the person's own ahead), then highest points first, keeping that order when points are equal. */
 export function allCards(prs: PrRow[], cards: CardRow[], login: string, urgentLabels: string[], now = Date.now()): Seen[] {
-  const rows: Row[] = [...prs.map((pr) => ({ pr, card: null })), ...cards.filter((c) => !c.is_pr).map((card) => ({ pr: null, card }))];
-  return rows.map((r) => see(r, login, urgentLabels, now)).sort((a, b) => b.points - a.points || a.created_at.localeCompare(b.created_at));
+  const g = groupRows(prs);
+  const others = cards.filter((c) => !c.is_pr).sort((a, b) => (a.created_at ?? "").localeCompare(b.created_at ?? ""));
+  const sections: Row[][] = [g.ready, g.fix, g.waiting].map((l) => l.map((pr) => ({ pr, card: null })));
+  sections.push(others.map((card) => ({ pr: null, card })));
+  const listed = sections.flatMap((rows) => {
+    const seen = rows.map((r) => see(r, login, urgentLabels, now));
+    const rank = (x: Seen) => (x.urgent ? 0 : x.mine ? 1 : 2);
+    return seen.map((x, i) => [x, i] as const).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([x]) => x);
+  });
+  return listed.map((x, i) => [x, i] as const).sort((a, b) => b[0].points - a[0].points || a[1] - b[1]).map(([x]) => x);
 }
 
 export type ListArgs = { mode?: unknown; state?: unknown; repo?: unknown; type?: unknown; limit?: unknown };

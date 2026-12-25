@@ -29,7 +29,6 @@ CREATE TABLE ai_grants (
   access_hash        TEXT NOT NULL UNIQUE,
   access_expires_at  TEXT NOT NULL,
   refresh_hash       TEXT NOT NULL UNIQUE,
-  old_refresh_hash   TEXT,                         -- the one before; using it again means it leaked: the grant goes
   refresh_expires_at TEXT NOT NULL,
   created_at         TEXT NOT NULL DEFAULT (datetime('now')),
   last_used_at       TEXT,
@@ -37,3 +36,10 @@ CREATE TABLE ai_grants (
   calls              INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX ai_grants_user ON ai_grants (user_id);
+
+-- Refresh tokens already used up. One showing up again means someone else has a copy: the connection ends.
+CREATE TABLE ai_spent_refresh (
+  hash     TEXT PRIMARY KEY,
+  grant_id TEXT NOT NULL REFERENCES ai_grants(id) ON DELETE CASCADE
+);
+CREATE INDEX ai_spent_refresh_grant ON ai_spent_refresh (grant_id);

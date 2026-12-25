@@ -24,6 +24,7 @@ export type AiDeps = {
 /** Calls one connection may make in a minute, and apps that may register in an hour across this sente. */
 export const CALLS_PER_MINUTE = 60;
 export const CLIENTS_PER_HOUR = 30;
+const STATE_MAX = 2000;
 
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type, mcp-protocol-version, mcp-session-id", "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-expose-headers": "www-authenticate" };
 const json = (body: unknown, status = 200, extra: Record<string, string> = {}) => Response.json(body, { status, headers: { ...CORS, "cache-control": "no-store", ...extra } });
@@ -85,8 +86,10 @@ async function readAsk(env: AiEnv, q: URLSearchParams, origin: string): Promise<
   if (!client) return new Response("Unknown app. Connect it again from your AI.", { status: 400 });
   const redirect = t("redirect_uri") || (client.uris.length === 1 ? client.uris[0] : "");
   if (!client.uris.includes(redirect)) return new Response("This address was not registered by the app.", { status: 400 });
-  const state = t("state").slice(0, 500);
-  const fail = (error: string, description: string) => ({ back: backTo(redirect, { error, error_description: description, state, iss: origin }) });
+  // The state goes back exactly as it came; one too long to carry is refused rather than cut.
+  const state = t("state");
+  const fail = (error: string, description: string) => ({ back: backTo(redirect, { error, error_description: description, state: state.length > STATE_MAX ? "" : state, iss: origin }) });
+  if (state.length > STATE_MAX) return fail("invalid_request", `state longer than ${STATE_MAX} characters`);
   if (t("response_type") !== "code") return fail("unsupported_response_type", "only code");
   if (!challengeOk(t("code_challenge")) || t("code_challenge_method") !== "S256") return fail("invalid_request", "PKCE with S256 is required");
   const resource = t("resource");
@@ -161,15 +164,22 @@ async function token(req: Request, env: AiEnv): Promise<Response> {
   if (grant === "refresh_token") {
     const h = await hashToken(f.get("refresh_token") ?? "");
     const clientId = f.get("client_id") ?? "";
-    // An old refresh token used again means someone else has it: end the connection.
-    const reused = await env.DB.prepare("DELETE FROM ai_grants WHERE old_refresh_hash = ? RETURNING id").bind(h).first<GrantRow>();
-    if (reused) return oauthError("invalid_grant", "refresh token was already used; connect again");
+    // A refresh token used up before, at any turn, means someone else has a copy: end the connection.
+    const spent = await env.DB.prepare("SELECT grant_id FROM ai_spent_refresh WHERE hash = ?").bind(h).first<{ grant_id: string }>();
+    if (spent) {
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM ai_spent_refresh WHERE grant_id = ?").bind(spent.grant_id),
+        env.DB.prepare("DELETE FROM ai_grants WHERE id = ?").bind(spent.grant_id),
+      ]);
+      return oauthError("invalid_grant", "refresh token was already used; connect again");
+    }
     const t = await issue();
     const row = await env.DB.prepare(
-      `UPDATE ai_grants SET old_refresh_hash = refresh_hash, refresh_hash = ?, access_hash = ?, access_expires_at = datetime('now', '+${ACCESS_SECONDS} seconds'), ` +
+      `UPDATE ai_grants SET refresh_hash = ?, access_hash = ?, access_expires_at = datetime('now', '+${ACCESS_SECONDS} seconds'), ` +
       `refresh_expires_at = datetime('now', '+${REFRESH_DAYS} days') WHERE refresh_hash = ? AND client_id = ? AND refresh_expires_at > datetime('now') RETURNING id`,
     ).bind(t.refreshHash, t.accessHash, h, clientId).first<GrantRow>();
     if (!row) return oauthError("invalid_grant", "refresh token unknown or expired");
+    await env.DB.prepare("INSERT OR IGNORE INTO ai_spent_refresh (hash, grant_id) VALUES (?, ?)").bind(h, row.id).run();
     return tokenResponse(t);
   }
   return oauthError("unsupported_grant_type", "authorization_code or refresh_token");
@@ -274,14 +284,16 @@ async function endConnection(req: Request, env: AiEnv, d: AiDeps): Promise<Respo
   const f = new URLSearchParams(await req.text());
   if (!sameString(f.get("form") ?? "", await formToken(env.SESSION_SECRET, s.uid, "end"))) return new Response("This page has expired. Open it again.", { status: 400 });
   await env.DB.prepare("DELETE FROM ai_grants WHERE id = ? AND user_id = ?").bind(f.get("id") ?? "", s.uid).run();
+  // Used-up refresh tokens of a connection that is gone are cleared by the hourly sweep.
   return new Response(null, { status: 303, headers: { location: "/connections" } });
 }
 
-/** Clears what has run out. Run now and then from the cron (three statements). */
+/** Clears what has run out. Run now and then from the cron (one batch). */
 export async function sweepAi(db: D1Database): Promise<void> {
   await db.batch([
     db.prepare("DELETE FROM oauth_codes WHERE expires_at <= datetime('now')"),
     db.prepare("DELETE FROM ai_grants WHERE refresh_expires_at <= datetime('now')"),
+    db.prepare("DELETE FROM ai_spent_refresh WHERE grant_id NOT IN (SELECT id FROM ai_grants)"),
     // An app that registered but was never allowed by anyone within a day.
     db.prepare("DELETE FROM oauth_clients WHERE created_at <= datetime('now', '-1 days') AND id NOT IN (SELECT client_id FROM ai_grants) AND id NOT IN (SELECT client_id FROM oauth_codes)"),
   ]);

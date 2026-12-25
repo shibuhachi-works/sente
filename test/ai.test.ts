@@ -269,3 +269,28 @@ test("redirect addresses and app names are checked before they are kept", () => 
   assert.equal(clientName(""), "Unnamed app");
   assert.equal(clientName("x".repeat(200)).length, 80);
 });
+
+test("a refresh token from any earlier turn, used again, ends the connection", async () => {
+  const t = await setup();
+  const g = await connect(t);
+  const second = await tokens(t, { grant_type: "refresh_token", refresh_token: g.refresh_token, client_id: g.clientId });
+  const third = await tokens(t, { grant_type: "refresh_token", refresh_token: second.body.refresh_token, client_id: g.clientId });
+  assert.equal(third.status, 200);
+  // The first one, two turns back.
+  assert.equal((await tokens(t, { grant_type: "refresh_token", refresh_token: g.refresh_token, client_id: g.clientId })).body.error, "invalid_grant");
+  assert.equal((await rpc(t, third.body.access_token, "ping")).status, 401);
+  assert.equal((await tokens(t, { grant_type: "refresh_token", refresh_token: third.body.refresh_token, client_id: g.clientId })).body.error, "invalid_grant");
+});
+
+test("the state comes back exactly as sent; one too long is refused, not cut", async () => {
+  const t = await setup();
+  const { body: c } = await register(t);
+  const long = "x".repeat(800);
+  const r = await t.call(`/oauth/authorize?${authParams(c.client_id, { state: long })}`, { headers: { cookie: t.cookie } });
+  assert.equal(r.status, 200);
+  assert.ok((await r.text()).includes(`name="state" value="${long}"`));
+  const tooLong = await t.call(`/oauth/authorize?${authParams(c.client_id, { state: "y".repeat(3000) })}`, { headers: { cookie: t.cookie } });
+  const back = new URL(tooLong.headers.get("location")!);
+  assert.equal(back.searchParams.get("error"), "invalid_request");
+  assert.equal(back.searchParams.get("state"), null);
+});
