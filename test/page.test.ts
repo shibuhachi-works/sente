@@ -135,6 +135,14 @@ test("homeBody: urgent cards first, then the person's own, with tags and chips",
   assert.ok(out.includes('<span class="tag ty">あなたの番</span>'));
 });
 
+test("homeBody: a box for urgent cards above the tabs, only when there are some", () => {
+  const card = { host: "github", owner: "o", repo: "r", number: 5, is_pr: 0, title: "t", url: "https://github.com/o/r/issues/5", labels: '["urgent"]', kind: "issue" };
+  const page = (labels: string) => homeBody("ja", { login: "me", uid: 1, groups: groupRows([]), cards: [{ ...card, labels }], urgent: ["urgent"] });
+  const out = page('["urgent"]');
+  assert.ok(out.indexOf('id="urg"') > 0 && out.indexOf('id="urg"') < out.indexOf('class="pages"'));
+  assert.ok(!page("[]").includes('id="urg"'));
+});
+
 test("homeBody: no urgent chip when no urgent labels are set", () => {
   const out = homeBody("en", { login: "me", uid: 1, groups: groupRows([row({ labels: '["P0"]' })]), cards: [] });
   assert.ok(!out.includes('data-ff="urgent"'));
