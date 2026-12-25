@@ -153,6 +153,10 @@ async function preview(req: Request, env: Env, path: string): Promise<Response> 
 // host:owner/repo#number
 const KEY_RE = /^([a-z]+):([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)#([0-9]+)$/;
 
+/** The card is not on this person's list (any more), mostly because it was merged or closed after the page was drawn.
+ *  Its own status, so the page can take the card out instead of showing an error. */
+const gone = () => new Response("this card is no longer on your list", { status: 410 });
+
 async function mark(req: Request, env: Env, s: Session): Promise<Response> {
   const { key, mark } = (await req.json().catch(() => ({}))) as { key?: string; mark?: Mark };
   if (!["hold", "wait", "todo"].includes(mark as string)) return new Response("bad request", { status: 400 });
@@ -189,7 +193,7 @@ async function moveMode(req: Request, env: Env, s: Session): Promise<Response> {
     "LEFT JOIN pr_status p ON p.user_id = c.user_id AND p.host = c.host AND p.owner = c.owner AND p.repo = c.repo AND p.number = c.number " +
     "WHERE c.user_id = ? AND c.host = ? AND c.owner = ? AND c.repo = ? AND c.number = ?",
   ).bind(...where).first<PrRow & { is_pr: number }>();
-  if (!row) return new Response("not found", { status: 404 });
+  if (!row) return gone();
   const ours = Object.values(MODE_LABELS) as string[];
   const labels = await currentLabels(token, repo, n);
   const rest = labels.filter((l) => !ours.includes(l));
@@ -215,7 +219,7 @@ async function labelCard(req: Request, env: Env, s: Session, key: unknown): Prom
     "JOIN installations i ON i.user_id = r.user_id AND i.installation_id = r.installation_id " +
     "WHERE c.user_id = ? AND c.host = ? AND c.owner = ? AND c.repo = ? AND c.number = ?",
   ).bind(...where).first<{ inst: number | null; w: number; fresh: number }>();
-  if (!row || !row.inst) return new Response("not found", { status: 404 }); // only the user's own cards
+  if (!row || !row.inst) return gone(); // only the user's own cards
   // Permissions older than ACCESS_DAYS are not trusted: GitHub may have taken them away since.
   if (!row.fresh) return new Response("sign in again", { status: 401 });
   // The App could change labels anywhere it is installed; act only where this person may change them on GitHub.
@@ -276,7 +280,7 @@ async function close(req: Request, env: Env, s: Session): Promise<Response> {
     "JOIN installations i ON i.user_id = r.user_id AND i.installation_id = r.installation_id " +
     "WHERE c.user_id = ? AND c.host = ? AND c.owner = ? AND c.repo = ? AND c.number = ? AND c.is_pr = 0",
   ).bind(s.uid, host, owner, repo, n).first<{ inst: number | null; w: number; fresh: number }>();
-  if (!row || !row.inst) return new Response("not found", { status: 404 });
+  if (!row || !row.inst) return gone();
   if (!row.fresh) return new Response("sign in again", { status: 401 });
   if (!row.w) return new Response("you cannot close issues in this repo", { status: 403 });
   const token = await installationToken(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY, row.inst);
@@ -313,7 +317,7 @@ async function files(req: Request, env: Env, s: Session): Promise<Response> {
     "LEFT JOIN pr_status p ON p.user_id = c.user_id AND p.host = c.host AND p.owner = c.owner AND p.repo = c.repo AND p.number = c.number " +
     "WHERE c.user_id = ? AND c.host = ? AND c.owner = ? AND c.repo = ? AND c.number = ? AND c.is_pr = 1",
   ).bind(s.uid, host, owner, repo, n).first<{ inst: number | null; fresh: number; cf: number | null }>();
-  if (!row || !row.inst) return new Response("not found", { status: 404 });
+  if (!row || !row.inst) return gone();
   if (!row.fresh) return new Response("sign in again", { status: 401 });
   try {
     const token = await installationToken(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY, row.inst);
@@ -344,7 +348,7 @@ async function merge(req: Request, env: Env, s: Session): Promise<Response> {
     "LEFT JOIN pr_status p ON p.user_id = c.user_id AND p.host = c.host AND p.owner = c.owner AND p.repo = c.repo AND p.number = c.number " +
     "WHERE c.user_id = ? AND c.host = ? AND c.owner = ? AND c.repo = ? AND c.number = ? AND c.is_pr = 1",
   ).bind(s.uid, host, owner, repo, n).first<{ inst: number | null; can: number; fresh: number; shown: string | null }>();
-  if (!row || !row.inst) return new Response("not found", { status: 404 });
+  if (!row || !row.inst) return gone();
   if (!row.fresh) return new Response("sign in again", { status: 401 });
   if (!row.can) return new Response("you cannot merge in this repo", { status: 403 });
   if (row.shown !== sha) return new Response("this pull request changed; reload the page", { status: 409 });
@@ -353,9 +357,16 @@ async function merge(req: Request, env: Env, s: Session): Promise<Response> {
   // The token acts as the App, not as this person, so ask GitHub now whether they still may merge here:
   // the copy from sign-in can be up to ACCESS_DAYS old, and access may have been taken away since.
   if (!(await mergeRole(token, r, s.login))) return new Response("you cannot merge in this repo", { status: 403 });
+  // Merged or closed on GitHub, but the notice has not reached sente (yet): take the card out here too.
+  const dropGone = async () => {
+    await env.DB.batch(["cards", "pr_status"].map((t) =>
+      env.DB.prepare(`DELETE FROM ${t} WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?`).bind(s.uid, host, owner, repo, n)));
+    return gone();
+  };
   // Look again on GitHub right before merging: the copy may be up to a few minutes old.
   const pr = await getPull(token, r, n);
-  if (pr.state !== "open" || pr.head.sha !== sha) return new Response("this pull request changed; reload the page", { status: 409 });
+  if (pr.state !== "open") return dropGone();
+  if (pr.head.sha !== sha) return new Response("this pull request changed; reload the page", { status: 409 });
   if (pr.mergeable_state !== "clean") return new Response("GitHub says this pull request cannot be merged cleanly right now", { status: 409 });
   // Branch protection and rulesets can name who may merge (admins too), and the App may be let through where
   // this person is not. sente can't read those lists for a person, so it merges nothing on a guarded branch.
@@ -374,7 +385,8 @@ async function merge(req: Request, env: Env, s: Session): Promise<Response> {
   // and the target are still the ones checked. This narrows the gap to one request; it cannot close it.
   const base = pr.base?.ref ?? "";
   const again = await getPull(token, r, n);
-  if (again.state !== "open" || again.head.sha !== sha || (again.base?.ref ?? "") !== base) {
+  if (again.state !== "open") return dropGone();
+  if (again.head.sha !== sha || (again.base?.ref ?? "") !== base) {
     return new Response("this pull request changed; reload the page", { status: 409 });
   }
   try {
