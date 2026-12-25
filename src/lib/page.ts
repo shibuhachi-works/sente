@@ -101,6 +101,7 @@ dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weigh
 .seg[aria-pressed=true]{background:var(--navy);color:#fff}
 li[data-w=work] .to-work,li[data-w=judge] .to-judge,li[data-w=judge] .est{display:none}.est{color:var(--skyink);margin-inline-start:8px}
 .pages{display:flex;gap:6px;margin-top:14px;border-bottom:2px solid var(--line)}.pages button{min-height:48px;border:0;background:transparent;color:var(--mut);font-weight:900;padding:0 18px;border-bottom:4px solid transparent;margin-bottom:-2px}.pages button[aria-pressed=true]{color:var(--ink);border-color:var(--org)}
+.urg{margin-top:14px;background:var(--redbg);border:2px solid var(--red);border-radius:22px;padding:14px 20px}.urg[hidden]{display:none}.urg h2{color:var(--red)}.urg h2 .n{background:var(--red);color:#fff}.urg li{padding:0;border-color:var(--red)}.urg .rp:hover b{text-decoration:underline}.urg .more{border-color:var(--red);color:var(--red)}
 .page[hidden]{display:none}.nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(116px,1fr));gap:10px;margin:0}.nums div{background:var(--bg);border-radius:16px;padding:12px 14px;display:flex;flex-direction:column-reverse;justify-content:flex-end}.nums dt{font-size:13px;color:var(--mut);font-weight:700}.nums dd{margin:0;font-size:30px;font-weight:900;line-height:1.2}
 .rp{width:100%;min-height:56px;border:0;background:transparent;text-align:start;padding:8px 2px;grid-column:1/-1}.rp b{display:block;overflow-wrap:anywhere}.rp small{color:var(--mut)}
 li[data-m=hold] .b-hold,li[data-m=wait] .b-wait,li[data-m=todo] .b-todo{display:none}
@@ -121,7 +122,7 @@ li[data-m=hold] .b-hold,li[data-m=wait] .b-wait,li[data-m=todo] .b-todo{display:
 
 /** Strings the script needs, as a JSON block (not executed, so the page keeps script-src 'self'). */
 function scriptStrings(t: Dict): string {
-  const s = { show: t.showChanges, hide: t.hideChanges, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), askDone: t.confirmClose("\u0000"), askSkip: t.confirmSkip("\u0000"), closeDone: t.closeDone, closeSkip: t.closeSkip, closedDone: t.closedDone, closedSkip: t.closedSkip, closeNote: t.confirmCloseNote, merged: t.doneMerge, gone: t.gone, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed, left: t.left("\u0001"), movedWork: t.movedWork, movedJudge: t.movedJudge, groups: { ready: t.groupReady, fix: t.groupFix, waiting: t.groupWaiting, other: t.others, hold: t.hold, wait: t.wait }, syncNow: t.syncNow, syncing: t.syncing, synced: t.synced, syncedPart: t.syncedPart, syncSoon: t.syncSoon, syncFailed: t.syncFailed, more50: t.showMore("\u0001"), askAi: t.askAi, askHead: t.askHead, askNote: t.askNote, askPr: t.askPr, askIssue: t.askIssue, copied: t.copied, copyFailed: t.copyFailed, noMatch: t.noMatch, allDone: t.allDone };
+  const s = { show: t.showChanges, hide: t.hideChanges, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), askDone: t.confirmClose("\u0000"), askSkip: t.confirmSkip("\u0000"), closeDone: t.closeDone, closeSkip: t.closeSkip, closedDone: t.closedDone, closedSkip: t.closedSkip, closeNote: t.confirmCloseNote, merged: t.doneMerge, modes: { judge: t.modeJudge, work: t.modeWork }, gone: t.gone, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed, left: t.left("\u0001"), movedWork: t.movedWork, movedJudge: t.movedJudge, groups: { ready: t.groupReady, fix: t.groupFix, waiting: t.groupWaiting, other: t.others, hold: t.hold, wait: t.wait }, syncNow: t.syncNow, syncing: t.syncing, synced: t.synced, syncedPart: t.syncedPart, syncSoon: t.syncSoon, syncFailed: t.syncFailed, more50: t.showMore("\u0001"), askAi: t.askAi, askHead: t.askHead, askNote: t.askNote, askPr: t.askPr, askIssue: t.askIssue, copied: t.copied, copyFailed: t.copyFailed, noMatch: t.noMatch, allDone: t.allDone };
   return JSON.stringify(s).replace(/</g, "\\u003c");
 }
 
@@ -313,11 +314,13 @@ export function homeBody(lang: Lang, d: HomeData): string {
   // stay right as cards are cleared.
   const pageTab = (p: string, label: string) => `<button type="button" data-page="${p}" aria-pressed="${p === "do"}">${esc(label)}</button>`;
   const pages = total || d.week ? `<div class="pages" role="group" aria-label="${esc(t.pagesView)}">${pageTab("do", t.pageDo)}${pageTab("all", t.pageAll)}${pageTab("repos", t.pageRepos)}</div>` : "";
+  // Urgent cards still to do, above the tabs, so none is missed while another tab or page is open. The script fills it.
+  const urgent = nUrgent ? `<div class="urg" id="urg" role="region" aria-label="${esc(t.urgentTag)}" hidden><h2>${esc(t.urgentTag)} <span class="n"></span></h2><ul id="urgl"></ul><button type="button" class="more" id="urgm" hidden></button></div>` : "";
   const num = (id: string, label: string, n = 0) => `<div><dt>${esc(label)}</dt><dd id="${id}">${n}</dd></div>`;
   const numbers = `<div class="page sec" id="pg-all" hidden><h2>${esc(t.numbersNow)}</h2><dl class="nums">${num("n-ready", t.groupReady)}${num("n-fix", t.groupFix)}${num("n-waiting", t.groupWaiting)}${num("n-other", t.others)}${num("n-hold", t.hold)}${num("n-wait", t.wait)}</dl>` +
     `<h2 style="margin-top:20px">${esc(t.numbersWeek)}</h2><dl class="nums">${num("n-week", t.clearedWeek, d.week ?? 0)}</dl></div>`;
   const repoPage = `<div class="page sec" id="pg-repos" hidden><h2>${esc(t.pageRepos)}</h2><p class="empty">${esc(t.reposNote)}</p><ul id="rpl"></ul></div>`;
-  return news + head + pages + `<div class="page" id="pg-do">${filters}${prs}${cards}${up}</div>` + numbers + repoPage + dialog + `<div class="toast" id="toast" role="status" aria-live="polite"></div>` +
+  return news + head + urgent + pages + `<div class="page" id="pg-do">${filters}${prs}${cards}${up}</div>` + numbers + repoPage + dialog + `<div class="toast" id="toast" role="status" aria-live="polite"></div>` +
     `<script type="application/json" id="strings">${scriptStrings(t)}</script><script src="/app.js"></script>`;
 }
 
@@ -368,6 +371,17 @@ const ul=document.getElementById("rpl");if(!ul)return;ul.textContent="";
 [...by].sort((a,b)=>b[1].n-a[1].n||a[0].localeCompare(b[0])).forEach(([name,r])=>{const li=document.createElement("li"),b=document.createElement("button"),t=document.createElement("b"),s=document.createElement("small");
 b.type="button";b.className="rp";b.dataset.rp=name;t.textContent=name;s.textContent=KINDS.filter(k=>r[k]).map(k=>S.groups[k]+" "+r[k]).join(" · ");b.append(t,s);li.append(b);ul.append(li)})};
 let pg="do";
+// Urgent cards from both tabs, first ones first. Only a few at once, so the page below stays in reach on a phone.
+const URG=3;let urgAll=false;
+const urgents=()=>{const box=document.getElementById("urg");if(!box)return;const l=[...document.querySelectorAll('li[data-k][data-u="1"][data-m="todo"]')].sort((a,b)=>b.dataset.p-a.dataset.p);
+box.hidden=!l.length;box.querySelector(".n").textContent=l.length;const ul=document.getElementById("urgl"),m=document.getElementById("urgm");ul.textContent="";m.hidden=urgAll||l.length<=URG;m.textContent=S.more50.replace("\\u0001",String(l.length-URG));
+l.slice(0,urgAll?l.length:URG).forEach(c=>{const li=document.createElement("li"),b=document.createElement("button"),t=document.createElement("b"),s=document.createElement("small");b.type="button";b.className="rp";b.dataset.urg=c.dataset.k;
+t.textContent=c.querySelector(".rt").textContent;s.textContent=c.dataset.k.replace(/^[^/]*\\//,"").replace("#"," #")+" · "+S.modes[c.dataset.w];b.append(t,s);li.append(b);ul.append(li)})};
+document.addEventListener("click",e=>{if(e.target.closest("#urgm")){urgAll=true;urgents();const b=document.querySelectorAll("#urgl button")[URG];if(b)b.focus();return}
+const u=e.target.closest("[data-urg]");if(!u)return;const li=[...document.querySelectorAll("li[data-k]")].find(x=>x.dataset.k===u.dataset.urg);if(!li)return;
+// To the card itself: its tab, nothing filtered. The tab the person chose stays saved.
+if(fq)fq.value="";if(fpr)fpr.value="";if(frepo)frepo.value="";pin=li.dataset.k;putOff.delete(pin);sg="todo";md=li.dataset.w;pg="do";
+document.querySelectorAll(".seg[data-seg]").forEach(x=>x.setAttribute("aria-pressed",String(x.dataset.seg===sg)));showPage();showMode();pick("");count();li.tabIndex=-1;li.focus({preventScroll:true});li.scrollIntoView({block:"center"})});
 const showPage=()=>{["do","all","repos"].forEach(p=>{const x=document.getElementById("pg-"+p);if(x)x.hidden=p!==pg});document.querySelectorAll("[data-page]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.page===pg)))};
 document.addEventListener("click",e=>{const b=e.target.closest("[data-page]");if(b){pg=b.dataset.page;showPage();return}
 const r=e.target.closest("[data-rp]");if(!r)return;
@@ -379,7 +393,7 @@ const count=()=>{const inMode='[data-w="'+md+'"]',inSeg='li[data-m="'+sg+'"]'+in
 // A kind with nothing in this tab is left out, unless it is the one chosen.
 c.hidden=!!f&&f!==ff&&n&&n.textContent==="0"});
 document.querySelectorAll(".seg[data-seg]").forEach(b=>{const n=b.querySelector("span");if(n)n.textContent=document.querySelectorAll('li[data-m="'+b.dataset.seg+'"]'+inMode).length});
-const r=document.getElementById("readyn");if(r)r.textContent=document.querySelectorAll('section.ready li[data-m="todo"]').length;tally();apply()};
+const r=document.getElementById("readyn");if(r)r.textContent=document.querySelectorAll('section.ready li[data-m="todo"]').length;tally();urgents();apply()};
 document.addEventListener("click",e=>{const b=e.target.closest(".seg[data-seg]");if(!b)return;sg=b.dataset.seg;document.querySelectorAll(".seg[data-seg]").forEach(x=>x.setAttribute("aria-pressed",String(x===b)));count()});
 const pick=f=>{ff=f;document.querySelectorAll(".chip[data-ff]").forEach(x=>x.setAttribute("aria-pressed",String(x.dataset.ff===f)))};
 document.addEventListener("click",e=>{const c=e.target.closest(".chip[data-ff]");if(!c)return;pick(c.dataset.ff);count()});

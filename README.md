@@ -35,7 +35,7 @@ npm run dev       # wrangler dev
 
 Secrets (`wrangler secret put`, never committed): `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `SESSION_SECRET`.
 
-Optional: `URGENT_LABELS`, the label names (commas or spaces between them) that mark a card as urgent; such cards come first and get an Urgent tag. Cards assigned to you, and PRs you are asked to review, come next with a Your turn tag.
+Optional: `URGENT_LABELS`, the label names (commas or spaces between them) that mark a card as urgent; such cards come first, get an Urgent tag, and are listed in a box at the top of the page whichever tab is open. Cards assigned to you, and PRs you are asked to review, come next with a Your turn tag.
 
 Optional: `ALLOWED_LOGINS`, a list of GitHub logins (commas or spaces between them) allowed to sign in. Leave it unset to let anyone in; set it to keep your instance to yourself or a few testers.
 
