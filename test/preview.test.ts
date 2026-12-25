@@ -51,6 +51,9 @@ test("a preview's buttons answer but save nothing and never call GitHub", async 
   assert.equal((await call("POST", "/api/close", { key: "github:sample/shop#30", reason: "completed" })).status, 200);
   const diff = await (await call("POST", "/api/files", { key })).json() as { files: unknown[] };
   assert.ok(diff.files.length > 1);
+  const body = await (await call("POST", "/api/body", { key: "github:sample/shop#30" })).json() as { text: string };
+  assert.ok(body.text.includes("<b>") && !body.text.includes("<!--"));
+  assert.equal((await call("POST", "/api/body", { key: "github:real/repo#1" })).status, 404);
   assert.equal((await call("POST", "/api/merge", { key: `github:sample/blog#${REFUSED}`, sha: "a".repeat(40) })).status, 409);
   assert.equal((await call("POST", "/api/mark", { key: "github:real/repo#1", mark: "hold" })).status, 404);
   assert.equal((await call("POST", "/api/mark", { key, mark: "hold" }, {})).status, 403);

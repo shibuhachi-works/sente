@@ -74,6 +74,19 @@ const FILES: GhFile[] = [
 ];
 export const sampleFiles = (): GhFile[] => FILES;
 
+/** Has a comment, which is taken out, and HTML, which shows as the letters it is made of. */
+export const sampleBody = (): string => `<!-- a template note nobody should see -->
+## What changes
+
+- The button now says "Checkout" instead of "Chekout"
+- A line under it says that you can cancel at any time
+
+## Why
+
+People asked if the misspelled page was the real shop. お客さんから「本物の画面ですか」と聞かれたため。
+
+<b>HTML is shown as it was typed</b>, and so is [a link](https://example.com).`;
+
 /** What a button's request gets back. Nothing is saved: a reload brings every card back. */
 export async function sampleAction(req: Request): Promise<Response> {
   if (req.headers.get("x-sente") !== "1") return new Response("forbidden", { status: 403 });
