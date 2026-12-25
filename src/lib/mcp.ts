@@ -19,11 +19,11 @@ export const TOOLS = [
   {
     name: "list_cards",
     title: "List cards to deal with",
-    description: "The person's open pull requests and issues from sente, in the order sente would deal with them (urgent first, then their own, then by kind and age). Read only.",
+    description: "The person's open pull requests and issues from sente, in the order sente would deal with them (urgent first, then their own, then by kind and age). For \"what should I do next\", leave mode, repo and type out, so the answer comes from every card; narrow only when the person asks for one part. Read only.",
     inputSchema: {
       type: "object",
       properties: {
-        mode: { type: "string", enum: ["judge", "work", "all"], description: "judge: only needs a look and a decision. work: needs hands on it. Default all." },
+        mode: { type: "string", enum: ["judge", "work", "all"], description: "judge: only needs a look and a decision, such as merging a ready pull request. work: needs hands on it. Set it only when the person asks for one of the two; \"next cards\" or \"to do\" means all. Default all." },
         state: { type: "string", enum: ["todo", "hold", "wait", "all"], description: "todo: not put aside. hold: some day. wait: waiting on someone else. Default todo." },
         repo: { type: "string", description: "Only this repository, as owner/name." },
         type: { type: "string", enum: ["pr", "issue", "all"], description: "Default all." },
