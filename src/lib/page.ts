@@ -381,7 +381,10 @@ document.addEventListener("click",e=>{if(e.target.closest("#urgm")){urgAll=true;
 const u=e.target.closest("[data-urg]");if(!u)return;const li=[...document.querySelectorAll("li[data-k]")].find(x=>x.dataset.k===u.dataset.urg);if(!li)return;
 // To the card itself: its tab, nothing filtered. The tab the person chose stays saved.
 if(fq)fq.value="";if(fpr)fpr.value="";if(frepo)frepo.value="";pin=li.dataset.k;putOff.delete(pin);sg="todo";md=li.dataset.w;pg="do";
-document.querySelectorAll(".seg[data-seg]").forEach(x=>x.setAttribute("aria-pressed",String(x.dataset.seg===sg)));showPage();showMode();pick("");count();li.tabIndex=-1;li.focus({preventScroll:true});li.scrollIntoView({block:"center"})});
+document.querySelectorAll(".seg[data-seg]").forEach(x=>x.setAttribute("aria-pressed",String(x.dataset.seg===sg)));showPage();showMode();pick("");count();
+// In a long list the card may be past the ones shown: open the list as far as the card.
+const s=li.closest("section"),all=s.querySelectorAll("li[data-k]").length;for(let n=limit.get(s)||STEP;li.hidden&&n<all;){n+=STEP;limit.set(s,n);apply()}
+li.tabIndex=-1;li.focus({preventScroll:true});li.scrollIntoView({block:"center"})});
 const showPage=()=>{["do","all","repos"].forEach(p=>{const x=document.getElementById("pg-"+p);if(x)x.hidden=p!==pg});document.querySelectorAll("[data-page]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.page===pg)))};
 document.addEventListener("click",e=>{const b=e.target.closest("[data-page]");if(b){pg=b.dataset.page;showPage();return}
 const r=e.target.closest("[data-rp]");if(!r)return;
