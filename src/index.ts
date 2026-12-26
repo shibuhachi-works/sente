@@ -10,8 +10,9 @@ import { readEvent, type Change } from "./lib/hook.ts";
 import { GITHUB, isHost } from "./lib/hosts.ts";
 import { LABELS, labelChanges, markOf, MODE_LABELS, type Mark } from "./lib/labels.ts";
 import { groupOf, groupRows, type Mode, modeOf, type PrRow } from "./lib/prlist.ts";
-import { isLang, pickLang, type Lang } from "./lib/i18n.ts";
-import { APP_JS, type CardRow, homeBody, landing, layout, previewNote, signInAgain, isTheme, type Theme } from "./lib/page.ts";
+import { type ErrorCode, isLang, pickLang, type Lang } from "./lib/i18n.ts";
+import { refuse } from "./lib/refuse.ts";
+import { APP_JS, type CardRow, errorPage, homeBody, landing, layout, previewNote, signInAgain, isTheme, type Theme } from "./lib/page.ts";
 import { aiRoute, sweepAi } from "./ai.ts";
 import { SAMPLE_LOGIN, SAMPLE_UID, sampleAction, sampleBody, sampleFiles, seedSamples } from "./lib/preview.ts";
 
@@ -68,6 +69,11 @@ const cookie = (req: Request, name: string) => (req.headers.get("cookie") || "")
 const setCookie = (name: string, value: string, maxAge: number) => `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
 const html = (lang: Lang, body: string, theme: Theme, formAction = "") =>
   new Response(layout(lang, body, SOURCE_URL, theme), { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": formAction ? CSP.replace("form-action 'self'", `form-action 'self' ${formAction}`) : CSP } });
+/** A page of its own that says why something could not be done, for requests the browser itself made. */
+const errorHtml = (req: Request, code: ErrorCode, status: number, signIn = false) => {
+  const page = html(langOf(req), errorPage(langOf(req), code, signIn), themeOf(req));
+  return new Response(page.body, { status, headers: page.headers });
+};
 /** Where sign-in may send the person back to: only the page that asks to connect an AI, or the connections page. */
 const nextOk = (v: string | null): v is string => !!v && v.length < 3000 && (v.startsWith("/oauth/authorize?") || v === "/connections") && !/[\\\s]/.test(v);
 /** The colours the person chose in this browser; the device's own unless they did. */
@@ -118,12 +124,12 @@ async function hiddenRepos(env: Env, uid: number): Promise<string[]> {
 
 /** Hide one repo from the person's own page, or show it again. Nothing changes on GitHub or for anyone else. */
 async function hideRepo(req: Request, env: Env, s: Session): Promise<Response> {
-  if (req.headers.get("x-sente") !== "1") return new Response("forbidden", { status: 403 });
+  if (req.headers.get("x-sente") !== "1") return refuse("bad_request", 403, "forbidden");
   const { repo, hidden } = (await req.json().catch(() => ({}))) as { repo?: unknown; hidden?: unknown };
   const m = REPO_RE.exec(typeof repo === "string" ? repo : "");
-  if (!m || typeof hidden !== "boolean") return new Response("bad request", { status: 400 });
+  if (!m || typeof hidden !== "boolean") return refuse("bad_request", 400, "bad request");
   const r = await env.DB.prepare("UPDATE repos SET hidden = ? WHERE user_id = ? AND host = ? AND owner = ? AND name = ?").bind(hidden ? 1 : 0, s.uid, GITHUB, m[1], m[2]).run();
-  if (!r.meta.changes) return new Response("not found", { status: 404 });
+  if (!r.meta.changes) return refuse("repo_gone", 404, "not found");
   // So the person's other open pages notice.
   await env.DB.prepare("UPDATE users SET rev = rev + 1 WHERE id = ?").bind(s.uid).run();
   return Response.json({ ok: true });
@@ -166,7 +172,7 @@ async function preview(req: Request, env: Env, path: string): Promise<Response> 
   if (at === "GET /auth/login") return new Response(null, { status: 302, headers: { location: "/" } });
   if (at === "GET /auth/logout") return html(langOf(req), previewNote(langOf(req)) + landing(langOf(req)), themeOf(req));
   if (at === "POST /api/mark" || at === "POST /api/mode" || at === "POST /api/close" || at === "POST /api/merge") return sampleAction(req);
-  if (at === "POST /api/repo") return req.headers.get("x-sente") === "1" ? Response.json({ ok: true }) : new Response("forbidden", { status: 403 });
+  if (at === "POST /api/repo") return req.headers.get("x-sente") === "1" ? Response.json({ ok: true }) : refuse("bad_request", 403, "forbidden");
   if (at === "POST /api/files") {
     const r = await sampleAction(req);
     return r.ok ? Response.json(trimDiff(sampleFiles(), 0), { headers: { "cache-control": "no-store" } }) : r;
@@ -184,11 +190,11 @@ const KEY_RE = /^([a-z]+):([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)#([0-9]+)$/;
 
 /** The card is not on this person's list (any more), mostly because it was merged or closed after the page was drawn.
  *  Its own status, so the page can take the card out instead of showing an error. */
-const gone = () => new Response("this card is no longer on your list", { status: 410 });
+const gone = () => refuse("gone", 410, "this card is no longer on your list");
 
 async function mark(req: Request, env: Env, s: Session): Promise<Response> {
   const { key, mark } = (await req.json().catch(() => ({}))) as { key?: string; mark?: Mark };
-  if (!["hold", "wait", "todo"].includes(mark as string)) return new Response("bad request", { status: 400 });
+  if (!["hold", "wait", "todo"].includes(mark as string)) return refuse("bad_request", 400, "bad request");
   const own = await labelCard(req, env, s, key);
   if (own instanceof Response) return own;
   const { token, repo, n, where } = own;
@@ -213,7 +219,7 @@ async function mark(req: Request, env: Env, s: Session): Promise<Response> {
  *  by itself, so a card moved back carries no leftover label and follows its state again. */
 async function moveMode(req: Request, env: Env, s: Session): Promise<Response> {
   const { key, to } = (await req.json().catch(() => ({}))) as { key?: string; to?: Mode };
-  if (to !== "judge" && to !== "work") return new Response("bad request", { status: 400 });
+  if (to !== "judge" && to !== "work") return refuse("bad_request", 400, "bad request");
   const own = await labelCard(req, env, s, key);
   if (own instanceof Response) return own;
   const { token, repo, n, where } = own;
@@ -238,9 +244,9 @@ type CardKey = readonly [uid: number, host: string, owner: string, repo: string,
 /** The card a label button was pressed on and a token to change it, or the refusal: only the user's own card, with a
  *  recent repo check, in a repo where this person may change labels on GitHub. */
 async function labelCard(req: Request, env: Env, s: Session, key: unknown): Promise<Response | { token: string; repo: Repo; n: number; where: CardKey }> {
-  if (req.headers.get("x-sente") !== "1") return new Response("forbidden", { status: 403 });
+  if (req.headers.get("x-sente") !== "1") return refuse("bad_request", 403, "forbidden");
   const m = KEY_RE.exec(typeof key === "string" ? key : "");
-  if (!m || !isHost(m[1]) || m[1] !== GITHUB) return new Response("bad request", { status: 400 });
+  if (!m || !isHost(m[1]) || m[1] !== GITHUB) return refuse("bad_request", 400, "bad request");
   const where = [s.uid, m[1], m[2], m[3], Number(m[4])] as const;
   const row = await env.DB.prepare(
     `SELECT r.installation_id AS inst, r.can_write AS w, (${FRESH}) AS fresh FROM cards c ` +
@@ -250,9 +256,9 @@ async function labelCard(req: Request, env: Env, s: Session, key: unknown): Prom
   ).bind(...where).first<{ inst: number | null; w: number; fresh: number }>();
   if (!row || !row.inst) return gone(); // only the user's own cards
   // Permissions older than ACCESS_DAYS are not trusted: GitHub may have taken them away since.
-  if (!row.fresh) return new Response("sign in again", { status: 401 });
+  if (!row.fresh) return refuse("sign_in", 401, "sign in again");
   // The App could change labels anywhere it is installed; act only where this person may change them on GitHub.
-  if (!row.w) return new Response("you cannot change labels in this repo", { status: 403 });
+  if (!row.w) return refuse("no_labels", 403, "you cannot change labels in this repo");
   return { token: await installationToken(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY, row.inst), repo: { owner: m[2], name: m[3] }, n: Number(m[4]), where };
 }
 
@@ -264,19 +270,19 @@ const saveLabels = (env: Env, where: CardKey, labels: string[]) => ["cards", "ca
 /** Read this user's repos from GitHub now, when they press the button. At most once a minute per person, counted from
  *  the last sync of any kind: one run makes at most 45 requests, so this stays well under GitHub's hourly limit. */
 async function refresh(req: Request, env: Env, s: Session): Promise<Response> {
-  if (req.headers.get("x-sente") !== "1") return new Response("forbidden", { status: 403 });
-  if (await needsSignIn(env, s.uid)) return new Response("sign in again", { status: 401 });
+  if (req.headers.get("x-sente") !== "1") return refuse("bad_request", 403, "forbidden");
+  if (await needsSignIn(env, s.uid)) return refuse("sign_in", 401, "sign in again");
   // Checked and taken in one statement, so two presses at once cannot both go through.
   const r = await env.DB.prepare(
     "UPDATE users SET sync_tried_at = datetime('now') WHERE id = ? AND (sync_tried_at IS NULL OR sync_tried_at <= datetime('now', '-60 seconds'))",
   ).bind(s.uid).run();
-  if (!r.meta.changes) return new Response("updated less than a minute ago", { status: 429 });
+  if (!r.meta.changes) return refuse("too_soon", 429, "updated less than a minute ago");
   try {
     const { done } = await syncUser(env, s.uid, budgetOf(env), dbBudgetOf(env, 3), 1);
     return Response.json({ ok: true, done: done && !(await prsLeft(env, s.uid)) });
   } catch (e) {
     console.error("refresh", e instanceof Error ? e.message : "failed");
-    return new Response("GitHub could not be read", { status: 502 });
+    return refuse("github_down", 502, "GitHub could not be read");
   }
 }
 
@@ -295,10 +301,10 @@ async function prsLeft(env: Env, uid: number): Promise<boolean> {
  *  Refused unless the card is their issue, their repo access is fresh, and GitHub says right now that they may
  *  write there (the App's token could close issues anywhere it is installed). */
 async function close(req: Request, env: Env, s: Session): Promise<Response> {
-  if (req.headers.get("x-sente") !== "1") return new Response("forbidden", { status: 403 });
+  if (req.headers.get("x-sente") !== "1") return refuse("bad_request", 403, "forbidden");
   const { key, reason } = (await req.json().catch(() => ({}))) as { key?: string; reason?: string };
   const m = KEY_RE.exec(key || "");
-  if (!m || !isHost(m[1]) || m[1] !== GITHUB || (reason !== "completed" && reason !== "not_planned")) return new Response("bad request", { status: 400 });
+  if (!m || !isHost(m[1]) || m[1] !== GITHUB || (reason !== "completed" && reason !== "not_planned")) return refuse("bad_request", 400, "bad request");
   const [, host, owner, repo, num] = m;
   const n = Number(num);
   const row = await env.DB.prepare(
@@ -310,15 +316,15 @@ async function close(req: Request, env: Env, s: Session): Promise<Response> {
     "WHERE c.user_id = ? AND c.host = ? AND c.owner = ? AND c.repo = ? AND c.number = ? AND c.is_pr = 0",
   ).bind(s.uid, host, owner, repo, n).first<{ inst: number | null; w: number; fresh: number }>();
   if (!row || !row.inst) return gone();
-  if (!row.fresh) return new Response("sign in again", { status: 401 });
-  if (!row.w) return new Response("you cannot close issues in this repo", { status: 403 });
+  if (!row.fresh) return refuse("sign_in", 401, "sign in again");
+  if (!row.w) return refuse("no_close", 403, "you cannot close issues in this repo");
   const token = await installationToken(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY, row.inst);
   const r = { owner, name: repo };
-  if (!(await mergeRole(token, r, s.login))) return new Response("you cannot close issues in this repo", { status: 403 });
+  if (!(await mergeRole(token, r, s.login))) return refuse("no_close", 403, "you cannot close issues in this repo");
   try {
     await closeIssue(token, r, n, reason);
   } catch {
-    return new Response("GitHub did not close it", { status: 502 });
+    return refuse("not_closed", 502, "GitHub did not close it");
   }
   const where = [s.uid, host, owner, repo, n] as const;
   const saved = await env.DB.batch<{ n: number }>([
@@ -335,10 +341,10 @@ type Readable = { token: string; repo: Repo; n: number; cf: number | null };
 /** For the two reads below: finds one of this user's cards and gets a token to read it with, or the answer to refuse
  *  with. Needs fresh repo access and, at that moment, GitHub's word that they may still read the repo. */
 async function readable(req: Request, env: Env, s: Session, prOnly: boolean): Promise<Readable | Response> {
-  if (req.headers.get("x-sente") !== "1") return new Response("forbidden", { status: 403 });
+  if (req.headers.get("x-sente") !== "1") return refuse("bad_request", 403, "forbidden");
   const { key } = (await req.json().catch(() => ({}))) as { key?: string };
   const m = KEY_RE.exec(key || "");
-  if (!m || !isHost(m[1]) || m[1] !== GITHUB) return new Response("bad request", { status: 400 });
+  if (!m || !isHost(m[1]) || m[1] !== GITHUB) return refuse("bad_request", 400, "bad request");
   const [, host, owner, name, num] = m;
   const n = Number(num);
   const row = await env.DB.prepare(
@@ -349,11 +355,11 @@ async function readable(req: Request, env: Env, s: Session, prOnly: boolean): Pr
     "WHERE c.user_id = ? AND c.host = ? AND c.owner = ? AND c.repo = ? AND c.number = ?" + (prOnly ? " AND c.is_pr = 1" : ""),
   ).bind(s.uid, host, owner, name, n).first<{ inst: number | null; fresh: number; cf: number | null }>();
   if (!row || !row.inst) return gone();
-  if (!row.fresh) return new Response("sign in again", { status: 401 });
+  if (!row.fresh) return refuse("sign_in", 401, "sign in again");
   const repo = { owner, name };
   const token = await installationToken(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY, row.inst);
   // The App can read the whole repo; show its live content only if GitHub says this person still may read it.
-  if (!(await canRead(token, repo, s.login))) return new Response("you cannot read this repo", { status: 403 });
+  if (!(await canRead(token, repo, s.login))) return refuse("no_read", 403, "you cannot read this repo");
   return { token, repo, n, cf: row.cf };
 }
 
@@ -365,7 +371,7 @@ async function files(req: Request, env: Env, s: Session): Promise<Response> {
     const got = await pullFiles(c.token, c.repo, c.n);
     return Response.json(trimDiff(got.files, c.cf ?? 0, got.more), { headers: { "cache-control": "no-store" } });
   } catch {
-    return new Response("GitHub did not give the changes", { status: 502 });
+    return refuse("no_diff", 502, "GitHub did not give the changes");
   }
 }
 
@@ -377,7 +383,7 @@ async function description(req: Request, env: Env, s: Session): Promise<Response
     if (c instanceof Response) return c;
     return Response.json(trimBody(await issueBody(c.token, c.repo, c.n)), { headers: { "cache-control": "no-store" } });
   } catch {
-    return new Response("GitHub did not give the description", { status: 502 });
+    return refuse("no_body", 502, "GitHub did not give the description");
   }
 }
 
@@ -386,10 +392,10 @@ async function description(req: Request, env: Env, s: Session): Promise<Response
  *  can write there,
  *  and the PR's head is still the commit the page showed and GitHub says it merges cleanly right now. */
 async function merge(req: Request, env: Env, s: Session): Promise<Response> {
-  if (req.headers.get("x-sente") !== "1") return new Response("forbidden", { status: 403 });
+  if (req.headers.get("x-sente") !== "1") return refuse("bad_request", 403, "forbidden");
   const { key, sha } = (await req.json().catch(() => ({}))) as { key?: string; sha?: string };
   const m = KEY_RE.exec(key || "");
-  if (!m || !isHost(m[1]) || m[1] !== GITHUB || typeof sha !== "string" || !/^[0-9a-f]{40}$/.test(sha)) return new Response("bad request", { status: 400 });
+  if (!m || !isHost(m[1]) || m[1] !== GITHUB || typeof sha !== "string" || !/^[0-9a-f]{40}$/.test(sha)) return refuse("bad_request", 400, "bad request");
   const [, host, owner, repo, num] = m;
   const n = Number(num);
   const row = await env.DB.prepare(
@@ -400,14 +406,14 @@ async function merge(req: Request, env: Env, s: Session): Promise<Response> {
     "WHERE c.user_id = ? AND c.host = ? AND c.owner = ? AND c.repo = ? AND c.number = ? AND c.is_pr = 1",
   ).bind(s.uid, host, owner, repo, n).first<{ inst: number | null; can: number; fresh: number; shown: string | null }>();
   if (!row || !row.inst) return gone();
-  if (!row.fresh) return new Response("sign in again", { status: 401 });
-  if (!row.can) return new Response("you cannot merge in this repo", { status: 403 });
-  if (row.shown !== sha) return new Response("this pull request changed; reload the page", { status: 409 });
+  if (!row.fresh) return refuse("sign_in", 401, "sign in again");
+  if (!row.can) return refuse("no_merge", 403, "you cannot merge in this repo");
+  if (row.shown !== sha) return refuse("changed", 409, "this pull request changed; reload the page");
   const token = await installationToken(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY, row.inst);
   const r = { owner, name: repo };
   // The token acts as the App, not as this person, so ask GitHub now whether they still may merge here:
   // the copy from sign-in can be up to ACCESS_DAYS old, and access may have been taken away since.
-  if (!(await mergeRole(token, r, s.login))) return new Response("you cannot merge in this repo", { status: 403 });
+  if (!(await mergeRole(token, r, s.login))) return refuse("no_merge", 403, "you cannot merge in this repo");
   // Merged or closed on GitHub, but the notice has not reached sente (yet): take the card out here too.
   const dropGone = async () => {
     await env.DB.batch(["cards", "pr_status"].map((t) =>
@@ -417,19 +423,19 @@ async function merge(req: Request, env: Env, s: Session): Promise<Response> {
   // Look again on GitHub right before merging: the copy may be up to a few minutes old.
   const pr = await getPull(token, r, n);
   if (pr.state !== "open") return dropGone();
-  if (pr.head.sha !== sha) return new Response("this pull request changed; reload the page", { status: 409 });
-  if (pr.mergeable_state !== "clean") return new Response("GitHub says this pull request cannot be merged cleanly right now", { status: 409 });
+  if (pr.head.sha !== sha) return refuse("changed", 409, "this pull request changed; reload the page");
+  if (pr.mergeable_state !== "clean") return refuse("not_clean", 409, "GitHub says this pull request cannot be merged cleanly right now");
   // Branch protection and rulesets can name who may merge (admins too), and the App may be let through where
   // this person is not. sente can't read those lists for a person, so it merges nothing on a guarded branch.
   if (await branchGuarded(token, r, pr.base?.ref ?? "")) {
-    return new Response("this branch has protection rules, so merge it on GitHub instead", { status: 403 });
+    return refuse("guarded", 403, "this branch has protection rules, so merge it on GitHub instead");
   }
   // Checks and the review bot's verdict can change without a new commit, so read them again too, and merge only
   // if the PR is still in the ready group. The fresh state is saved, so a reload shows why.
   const live = await prState(token, r, n, undefined, pr);
   if (live.head_sha !== sha || groupOf({ ...live } as unknown as PrRow) !== "ready") {
     await env.DB.prepare(PR_STATUS_UPSERT).bind(s.uid, host, owner, repo, n, live.head_sha, live.merge_state, live.checks, live.review, live.review_comments, live.additions, live.deletions, live.changed_files, JSON.stringify(live.reviewers)).run();
-    return new Response("checks or the review changed and this pull request is no longer ready; reload the page", { status: 409 });
+    return refuse("not_ready", 409, "checks or the review changed and this pull request is no longer ready; reload the page");
   }
   // The checks above took several requests, and a PR's target branch can be changed in that time (the merge
   // call names only the head commit, not the target). Read the PR once more and merge only if both the head
@@ -438,12 +444,12 @@ async function merge(req: Request, env: Env, s: Session): Promise<Response> {
   const again = await getPull(token, r, n);
   if (again.state !== "open") return dropGone();
   if (again.head.sha !== sha || (again.base?.ref ?? "") !== base) {
-    return new Response("this pull request changed; reload the page", { status: 409 });
+    return refuse("changed", 409, "this pull request changed; reload the page");
   }
   try {
     await mergePull(token, r, n, sha); // GitHub also refuses if the head moved in between
   } catch (e) {
-    return new Response(e instanceof Error && e.message.startsWith("GitHub 409") ? "this pull request changed; reload the page" : "GitHub did not merge it", { status: 409 });
+    return e instanceof Error && e.message.startsWith("GitHub 409") ? refuse("changed", 409, "this pull request changed; reload the page") : refuse("not_merged", 409, "GitHub did not merge it");
   }
   const where = [s.uid, host, owner, repo, n] as const;
   const saved = await env.DB.batch<{ n: number }>([
@@ -827,7 +833,7 @@ export default {
 
     // Letting the person's AI read their cards: OAuth and the MCP endpoint (src/ai.ts).
     const ai = await aiRoute(req, env, url, {
-      session: s, lang: langOf(req), page: (body, formAction) => html(langOf(req), body, themeOf(req), formAction),
+      session: s, lang: langOf(req), page: (body, formAction) => html(langOf(req), body, themeOf(req), formAction), error: (code, status, signIn) => errorHtml(req, code, status, signIn),
       needsSignIn: (uid) => needsSignIn(env, uid), prRows: (uid) => prRows(env, uid), cardsOf: (uid) => cardsOf(env, uid), hiddenRepos: (uid) => hiddenRepos(env, uid),
     });
     if (ai) return ai;
@@ -844,12 +850,25 @@ export default {
     }
     if (req.method === "GET" && url.pathname === "/auth/callback") {
       const state = url.searchParams.get("state");
-      if (!state || state !== cookie(req, "sente_state")) return new Response("bad state", { status: 400 });
-      const u = await loginUser(env.GITHUB_CLIENT_ID, env.GITHUB_CLIENT_SECRET, url.searchParams.get("code") || "", budgetOf(env));
-      // Refused before anything about this person is saved.
-      if (!isAllowed(env.ALLOWED_LOGINS, u.login)) {
-        return new Response("This sente only accepts certain GitHub accounts.", { status: 403, headers: { "content-type": "text/plain; charset=utf-8", "set-cookie": setCookie("sente_state", "", 0) } });
+      // Signing in ends here: what was kept for it is cleared, and the page offers to start again.
+      const stop = (code: ErrorCode, status: number) => {
+        const r = errorHtml(req, code, status, true);
+        for (const c of ["sente_state", "sente_next"]) r.headers.append("set-cookie", setCookie(c, "", 0));
+        return r;
+      };
+      if (!state || state !== cookie(req, "sente_state")) return stop("bad_state", 400);
+      if (url.searchParams.get("error") === "access_denied") return stop("sign_in_stopped", 400);
+      const code = url.searchParams.get("code");
+      if (!code || url.searchParams.has("error")) return stop("sign_in_failed", 400);
+      let u: Awaited<ReturnType<typeof loginUser>>;
+      try {
+        u = await loginUser(env.GITHUB_CLIENT_ID, env.GITHUB_CLIENT_SECRET, code, budgetOf(env));
+      } catch (e) {
+        console.error("sign-in", e instanceof Error ? e.message : "failed");
+        return stop("sign_in_failed", 502);
       }
+      // Refused before anything about this person is saved.
+      if (!isAllowed(env.ALLOWED_LOGINS, u.login)) return stop("not_allowed", 403);
       await env.DB.prepare("INSERT INTO users (id, login) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET login = excluded.login").bind(u.id, u.login).run();
       if (u.installations.length) await saveAccess(env, u.id, u.installations);
       else await forgetCards(env, u.id);
@@ -870,39 +889,39 @@ export default {
     }
 
     if (req.method === "GET" && url.pathname === "/api/rev") {
-      if (!s) return new Response("sign in first", { status: 401 });
+      if (!s) return refuse("sign_in", 401, "sign in first");
       return Response.json({ rev: await revOf(env, s.uid) }, { headers: { "cache-control": "no-store" } });
     }
     if (req.method === "POST" && url.pathname === "/api/refresh") {
-      if (!s) return new Response("sign in first", { status: 401 });
+      if (!s) return refuse("sign_in", 401, "sign in first");
       return refresh(req, env, s);
     }
     if (req.method === "POST" && url.pathname === "/api/mark") {
-      if (!s) return new Response("sign in first", { status: 401 });
+      if (!s) return refuse("sign_in", 401, "sign in first");
       return mark(req, env, s);
     }
     if (req.method === "POST" && url.pathname === "/api/mode") {
-      if (!s) return new Response("sign in first", { status: 401 });
+      if (!s) return refuse("sign_in", 401, "sign in first");
       return moveMode(req, env, s);
     }
     if (req.method === "POST" && url.pathname === "/api/repo") {
-      if (!s) return new Response("sign in first", { status: 401 });
+      if (!s) return refuse("sign_in", 401, "sign in first");
       return hideRepo(req, env, s);
     }
     if (req.method === "POST" && url.pathname === "/api/close") {
-      if (!s) return new Response("sign in first", { status: 401 });
+      if (!s) return refuse("sign_in", 401, "sign in first");
       return close(req, env, s);
     }
     if (req.method === "POST" && url.pathname === "/api/files") {
-      if (!s) return new Response("sign in first", { status: 401 });
+      if (!s) return refuse("sign_in", 401, "sign in first");
       return files(req, env, s);
     }
     if (req.method === "POST" && url.pathname === "/api/body") {
-      if (!s) return new Response("sign in first", { status: 401 });
+      if (!s) return refuse("sign_in", 401, "sign in first");
       return description(req, env, s);
     }
     if (req.method === "POST" && url.pathname === "/api/merge") {
-      if (!s) return new Response("sign in first", { status: 401 });
+      if (!s) return refuse("sign_in", 401, "sign in first");
       return merge(req, env, s);
     }
 
@@ -917,7 +936,7 @@ export default {
       if (ch) ctx.waitUntil(applyChange(env, ch).catch((e) => console.error("webhook", e instanceof Error ? e.message : "failed")));
       return new Response(null, { status: 204 });
     }
-    return new Response("not found", { status: 404 });
+    return req.method === "GET" ? errorHtml(req, "not_found", 404) : new Response("not found", { status: 404 });
   },
 
   async scheduled(_ctrl: ScheduledController, env: Env): Promise<void> {

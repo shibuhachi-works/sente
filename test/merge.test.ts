@@ -141,7 +141,8 @@ test("a merge leaves a scan's staged copy for the scan to count", async () => {
 test("no merge when GitHub says the person can no longer write, even with a recent sign-in", async () => {
   for (const p of ["read", "none"]) {
     const t = await setup({ permissionNow: p });
-    assert.equal((await t.press({ key, sha: SHA })).status, 403);
+    const r = await t.press({ key, sha: SHA });
+    assert.deepEqual([r.status, r.headers.get("x-sente-error")], [403, "no_merge"]);
     assert.equal(t.merged(), false);
   }
 });
@@ -161,7 +162,8 @@ test("on a protected branch or one with rulesets, nobody merges from sente, admi
   for (const permissionNow of ["write", "admin"]) {
     for (const opts of [{ protectedBranch: true }, { rules: [{ type: "pull_request" }] }, { branchStatus: 500 }, { rulesStatus: 403, rulesMessage: "Resource not accessible by integration" }]) {
       const t = await setup({ ...opts, permissionNow });
-      assert.equal((await t.press({ key, sha: SHA })).status, 403);
+      const r = await t.press({ key, sha: SHA });
+      assert.deepEqual([r.status, r.headers.get("x-sente-error")], [403, "guarded"]);
       assert.equal(t.merged(), false);
     }
   }
