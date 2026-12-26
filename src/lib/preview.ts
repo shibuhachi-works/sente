@@ -4,6 +4,7 @@
 
 import type { GhFile } from "./diff.ts";
 import { kindOf } from "./cards.ts";
+import { refuse } from "./refuse.ts";
 
 export const SAMPLE_LOGIN = "sample_user"; // GitHub logins have no underscore, so this is nobody's account
 /** Merging this one is refused, to see what the page does then. */
@@ -80,10 +81,10 @@ export const sampleFiles = (): GhFile[] => FILES;
 
 /** What a button's request gets back. Nothing is saved: a reload brings every card back. */
 export async function sampleAction(req: Request): Promise<Response> {
-  if (req.headers.get("x-sente") !== "1") return new Response("forbidden", { status: 403 });
+  if (req.headers.get("x-sente") !== "1") return refuse("bad_request", 403, "forbidden");
   const { key } = (await req.json().catch(() => ({}))) as { key?: unknown };
   const n = typeof key === "string" ? Number(/^github:sample\/[a-z-]+#([0-9]+)$/.exec(key)?.[1]) : NaN;
-  if (!SAMPLES.some((s) => s.number === n)) return new Response("not found", { status: 404 });
-  if (new URL(req.url).pathname === "/api/merge" && n === REFUSED) return new Response("this pull request changed; reload the page", { status: 409 });
+  if (!SAMPLES.some((s) => s.number === n)) return refuse("gone", 404, "not found");
+  if (new URL(req.url).pathname === "/api/merge" && n === REFUSED) return refuse("changed", 409, "this pull request changed; reload the page");
   return Response.json({ ok: true });
 }

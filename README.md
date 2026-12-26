@@ -42,6 +42,12 @@ Optional: `ALLOWED_LOGINS`, a list of GitHub logins (commas or spaces between th
 
 Screenshots: a pull request that touches the page gets before / after pictures in its description, taken by `.github/workflows/screenshots.yml` on the made-up cards of preview mode (`scripts/shots.sh`, no secrets, no real data). The pictures live on the `pr-images` branch, which is never merged into `main`.
 
+### Languages
+
+Every word on a page comes from `src/lib/lang/` (English and Japanese). To add a language, copy `en.ts` to a file named after the language tag, translate it and add it to `DICT` in `src/lib/i18n.ts`; the menu and the choice from the browser follow. The type check says which words are missing, and `test/i18n.test.ts` fails when a page shows words that are not in the dictionaries.
+
+A refused request names its reason in the `x-sente-error` header (`src/lib/refuse.ts`), and the page shows the words for it from `errors`. What an AI reads over MCP stays in English.
+
 ### Previews
 
 `wrangler preview` puts a branch on its own address, to try a change before it goes live. A preview shows made-up cards without signing in: it has its own database (`sente-preview`), holds no keys, never talks to GitHub, and its buttons save nothing. Preview addresses are open to anyone, so keep it that way: never add secrets or real data to previews. Sign-in, the sync with GitHub and the cron cannot be tried there.
