@@ -19,6 +19,7 @@ export type AiDeps = {
   needsSignIn: (uid: number) => Promise<boolean>;
   prRows: (uid: number) => Promise<PrRow[]>;
   cardsOf: (uid: number) => Promise<CardRow[]>;
+  hiddenRepos: (uid: number) => Promise<string[]>;
 };
 
 /** Calls one connection may make in a minute, and apps that may register in an hour across this sente. */
@@ -251,7 +252,7 @@ async function callTool(env: AiEnv, d: AiDeps, uid: number, p: Record<string, un
   const [prs, cards] = [await d.prRows(uid), await d.cardsOf(uid)];
   if (p.name === "list_cards") {
     const a = listArgs(args);
-    return typeof a === "string" ? toolText(a, true) : toolText(listCards(allCards(prs, cards, user.login, urgent), a));
+    return typeof a === "string" ? toolText(a, true) : toolText(listCards(allCards(prs, cards, user.login, urgent), a, await d.hiddenRepos(uid)));
   }
   if (p.name === "get_card") {
     const r = getCard(prs, cards, args.card, user.login, urgent);
