@@ -233,6 +233,13 @@ export async function pullFiles(token: string, repo: Repo, number: number, budge
   return { files: Array.isArray(files) ? files : [], more: hasNextPage(r.headers.get("link")) };
 }
 
+/** The description of an issue or PR as GitHub has it right now (one request; GitHub answers both on this path).
+ *  A redirect is refused: an issue moved to another repo would answer with that repo's text, which this person may
+ *  not be allowed to read. */
+export async function issueBody(token: string, repo: Repo, number: number, budget?: Budget): Promise<string | null> {
+  return (await gh<{ body?: string | null }>(`/repos/${repo.owner}/${repo.name}/issues/${number}`, token, { redirect: "manual" }, "token", budget)).body ?? null;
+}
+
 /** Whether a GitHub Link header names a next page. */
 export function hasNextPage(link: string | null): boolean {
   return !!link && link.split(",").some((p) => /;\s*rel="next"/.test(p));

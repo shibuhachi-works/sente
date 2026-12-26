@@ -1,9 +1,10 @@
 // sente (working name): one Worker for the page, the API, the GitHub webhook and the MCP endpoint (src/ai.ts).
 
 import { readSession, signSession, verifyWebhook, type Session } from "./lib/crypto.ts";
-import { type Access, addLabels, branchGuarded, mergeRole, getPull, mergePull, closeIssue, pullFiles, canRead, prState, type PrState, Budget, BudgetExhausted, currentLabels, installationRepos, installationToken, closedPage, issuesPage, loginUser, PAGE, removeLabel, type Repo } from "./lib/github.ts";
+import { type Access, addLabels, branchGuarded, mergeRole, getPull, mergePull, closeIssue, pullFiles, issueBody, canRead, prState, type PrState, Budget, BudgetExhausted, currentLabels, installationRepos, installationToken, closedPage, issuesPage, loginUser, PAGE, removeLabel, type Repo } from "./lib/github.ts";
 import { safeUrl, toCard } from "./lib/cards.ts";
 import { isAllowed, wordList } from "./lib/allow.ts";
+import { trimBody } from "./lib/body.ts";
 import { trimDiff } from "./lib/diff.ts";
 import { readEvent, type Change } from "./lib/hook.ts";
 import { GITHUB, isHost } from "./lib/hosts.ts";
@@ -13,7 +14,7 @@ import { type ErrorCode, isLang, pickLang, type Lang } from "./lib/i18n.ts";
 import { refuse } from "./lib/refuse.ts";
 import { APP_JS, type CardRow, errorPage, homeBody, landing, layout, previewNote, signInAgain, isTheme, type Theme } from "./lib/page.ts";
 import { aiRoute, sweepAi } from "./ai.ts";
-import { SAMPLE_LOGIN, SAMPLE_UID, sampleAction, sampleFiles, seedSamples } from "./lib/preview.ts";
+import { SAMPLE_LOGIN, SAMPLE_UID, sampleAction, sampleBody, sampleFiles, seedSamples } from "./lib/preview.ts";
 
 export interface Env {
   DB: D1Database;
@@ -176,6 +177,10 @@ async function preview(req: Request, env: Env, path: string): Promise<Response> 
     const r = await sampleAction(req);
     return r.ok ? Response.json(trimDiff(sampleFiles(), 0), { headers: { "cache-control": "no-store" } }) : r;
   }
+  if (at === "POST /api/body") {
+    const r = await sampleAction(req);
+    return r.ok ? Response.json(trimBody(sampleBody()), { headers: { "cache-control": "no-store" } }) : r;
+  }
   return new Response("not found", { status: 404 });
 }
 
@@ -331,32 +336,54 @@ async function close(req: Request, env: Env, s: Session): Promise<Response> {
   return Response.json({ ok: true, week: saved.at(-1)?.results?.[0]?.n });
 }
 
-/** The changed files of one of this user's open PRs, read from GitHub when they open its preview. Needs fresh
- *  repo access and, at that moment, GitHub's word that they may still read the repo; nothing is saved. */
-async function files(req: Request, env: Env, s: Session): Promise<Response> {
+type Readable = { token: string; repo: Repo; n: number; cf: number | null };
+
+/** For the two reads below: finds one of this user's cards and gets a token to read it with, or the answer to refuse
+ *  with. Needs fresh repo access and, at that moment, GitHub's word that they may still read the repo. */
+async function readable(req: Request, env: Env, s: Session, prOnly: boolean): Promise<Readable | Response> {
   if (req.headers.get("x-sente") !== "1") return refuse("bad_request", 403, "forbidden");
   const { key } = (await req.json().catch(() => ({}))) as { key?: string };
   const m = KEY_RE.exec(key || "");
   if (!m || !isHost(m[1]) || m[1] !== GITHUB) return refuse("bad_request", 400, "bad request");
-  const [, host, owner, repo, num] = m;
+  const [, host, owner, name, num] = m;
   const n = Number(num);
   const row = await env.DB.prepare(
     `SELECT r.installation_id AS inst, (${FRESH}) AS fresh, p.changed_files AS cf FROM cards c ` +
     "JOIN repos r ON r.user_id = c.user_id AND r.host = c.host AND r.owner = c.owner AND r.name = c.repo " +
     "JOIN installations i ON i.user_id = r.user_id AND i.installation_id = r.installation_id " +
     "LEFT JOIN pr_status p ON p.user_id = c.user_id AND p.host = c.host AND p.owner = c.owner AND p.repo = c.repo AND p.number = c.number " +
-    "WHERE c.user_id = ? AND c.host = ? AND c.owner = ? AND c.repo = ? AND c.number = ? AND c.is_pr = 1",
-  ).bind(s.uid, host, owner, repo, n).first<{ inst: number | null; fresh: number; cf: number | null }>();
+    "WHERE c.user_id = ? AND c.host = ? AND c.owner = ? AND c.repo = ? AND c.number = ?" + (prOnly ? " AND c.is_pr = 1" : ""),
+  ).bind(s.uid, host, owner, name, n).first<{ inst: number | null; fresh: number; cf: number | null }>();
   if (!row || !row.inst) return gone();
   if (!row.fresh) return refuse("sign_in", 401, "sign in again");
+  const repo = { owner, name };
+  const token = await installationToken(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY, row.inst);
+  // The App can read the whole repo; show its live content only if GitHub says this person still may read it.
+  if (!(await canRead(token, repo, s.login))) return refuse("no_read", 403, "you cannot read this repo");
+  return { token, repo, n, cf: row.cf };
+}
+
+/** The changed files of one of this user's open PRs, read from GitHub when they open its preview. Nothing is saved. */
+async function files(req: Request, env: Env, s: Session): Promise<Response> {
   try {
-    const token = await installationToken(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY, row.inst);
-    // The App can read the whole repo; show its live changes only if GitHub says this person still may read it.
-    if (!(await canRead(token, { owner, name: repo }, s.login))) return refuse("no_read", 403, "you cannot read this repo");
-    const got = await pullFiles(token, { owner, name: repo }, n);
-    return Response.json(trimDiff(got.files, row.cf ?? 0, got.more), { headers: { "cache-control": "no-store" } });
+    const c = await readable(req, env, s, true);
+    if (c instanceof Response) return c;
+    const got = await pullFiles(c.token, c.repo, c.n);
+    return Response.json(trimDiff(got.files, c.cf ?? 0, got.more), { headers: { "cache-control": "no-store" } });
   } catch {
     return refuse("no_diff", 502, "GitHub did not give the changes");
+  }
+}
+
+/** The description of one of this user's cards (PR or issue), read from GitHub when they open it. Nothing is saved
+ *  or logged. */
+async function description(req: Request, env: Env, s: Session): Promise<Response> {
+  try {
+    const c = await readable(req, env, s, false);
+    if (c instanceof Response) return c;
+    return Response.json(trimBody(await issueBody(c.token, c.repo, c.n)), { headers: { "cache-control": "no-store" } });
+  } catch {
+    return refuse("no_body", 502, "GitHub did not give the description");
   }
 }
 
@@ -888,6 +915,10 @@ export default {
     if (req.method === "POST" && url.pathname === "/api/files") {
       if (!s) return refuse("sign_in", 401, "sign in first");
       return files(req, env, s);
+    }
+    if (req.method === "POST" && url.pathname === "/api/body") {
+      if (!s) return refuse("sign_in", 401, "sign in first");
+      return description(req, env, s);
     }
     if (req.method === "POST" && url.pathname === "/api/merge") {
       if (!s) return refuse("sign_in", 401, "sign in first");
