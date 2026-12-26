@@ -107,6 +107,28 @@ async function revOf(env: Env, uid: number): Promise<number | null> {
   }
 }
 
+/** Repos the person hid, as owner/name. None where it cannot be read (before migration 0009). */
+async function hiddenRepos(env: Env, uid: number): Promise<string[]> {
+  try {
+    return (await env.DB.prepare("SELECT owner, name FROM repos WHERE user_id = ? AND hidden = 1 ORDER BY owner, name").bind(uid).all<Repo>()).results.map((r) => `${r.owner}/${r.name}`);
+  } catch {
+    return [];
+  }
+}
+
+/** Hide one repo from the person's own page, or show it again. Nothing changes on GitHub or for anyone else. */
+async function hideRepo(req: Request, env: Env, s: Session): Promise<Response> {
+  if (req.headers.get("x-sente") !== "1") return new Response("forbidden", { status: 403 });
+  const { repo, hidden } = (await req.json().catch(() => ({}))) as { repo?: unknown; hidden?: unknown };
+  const m = REPO_RE.exec(typeof repo === "string" ? repo : "");
+  if (!m || typeof hidden !== "boolean") return new Response("bad request", { status: 400 });
+  const r = await env.DB.prepare("UPDATE repos SET hidden = ? WHERE user_id = ? AND host = ? AND owner = ? AND name = ?").bind(hidden ? 1 : 0, s.uid, GITHUB, m[1], m[2]).run();
+  if (!r.meta.changes) return new Response("not found", { status: 404 });
+  // So the person's other open pages notice.
+  await env.DB.prepare("UPDATE users SET rev = rev + 1 WHERE id = ?").bind(s.uid).run();
+  return Response.json({ ok: true });
+}
+
 /** What the person cleared with sente's own buttons in the last 7 days; a card counts once. */
 const weekOf = (env: Env, uid: number) => env.DB.prepare(
   "SELECT COUNT(*) AS n FROM (SELECT DISTINCT host, owner, repo, number FROM history WHERE user_id = ? AND at >= datetime('now', '-7 days') AND action IN ('merge', 'done', 'skip'))",
@@ -124,7 +146,7 @@ async function home(env: Env, s: Session | null, lang: Lang, theme: Theme): Prom
   const cards = (await cardsOf(env, s.uid)).filter((c) => !c.is_pr);
   const isPreview = env.PREVIEW === "1";
   // uid 0: the made-up user has no picture on GitHub, so the page shows a letter instead.
-  const body = homeBody(lang, { login: s.login, uid: isPreview ? 0 : s.uid, groups, cards, rev, week, theme, urgent: wordList(env.URGENT_LABELS) });
+  const body = homeBody(lang, { login: s.login, uid: isPreview ? 0 : s.uid, groups, cards, hidden: await hiddenRepos(env, s.uid), rev, week, theme, urgent: wordList(env.URGENT_LABELS) });
   return html(lang, (isPreview ? previewNote(lang) : "") + body, theme);
 }
 
@@ -144,6 +166,7 @@ async function preview(req: Request, env: Env, path: string): Promise<Response> 
   if (at === "GET /auth/login") return new Response(null, { status: 302, headers: { location: "/" } });
   if (at === "GET /auth/logout") return html(langOf(req), previewNote(langOf(req)) + landing(langOf(req)), themeOf(req));
   if (at === "POST /api/mark" || at === "POST /api/mode" || at === "POST /api/close" || at === "POST /api/merge") return sampleAction(req);
+  if (at === "POST /api/repo") return req.headers.get("x-sente") === "1" ? Response.json({ ok: true }) : new Response("forbidden", { status: 403 });
   if (at === "POST /api/files") {
     const r = await sampleAction(req);
     return r.ok ? Response.json(trimDiff(sampleFiles(), 0), { headers: { "cache-control": "no-store" } }) : r;
@@ -155,6 +178,7 @@ async function preview(req: Request, env: Env, path: string): Promise<Response> 
   return new Response("not found", { status: 404 });
 }
 
+const REPO_RE = /^([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)$/;
 // host:owner/repo#number
 const KEY_RE = /^([a-z]+):([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)#([0-9]+)$/;
 
@@ -804,7 +828,7 @@ export default {
     // Letting the person's AI read their cards: OAuth and the MCP endpoint (src/ai.ts).
     const ai = await aiRoute(req, env, url, {
       session: s, lang: langOf(req), page: (body, formAction) => html(langOf(req), body, themeOf(req), formAction),
-      needsSignIn: (uid) => needsSignIn(env, uid), prRows: (uid) => prRows(env, uid), cardsOf: (uid) => cardsOf(env, uid),
+      needsSignIn: (uid) => needsSignIn(env, uid), prRows: (uid) => prRows(env, uid), cardsOf: (uid) => cardsOf(env, uid), hiddenRepos: (uid) => hiddenRepos(env, uid),
     });
     if (ai) return ai;
 
@@ -860,6 +884,10 @@ export default {
     if (req.method === "POST" && url.pathname === "/api/mode") {
       if (!s) return new Response("sign in first", { status: 401 });
       return moveMode(req, env, s);
+    }
+    if (req.method === "POST" && url.pathname === "/api/repo") {
+      if (!s) return new Response("sign in first", { status: 401 });
+      return hideRepo(req, env, s);
     }
     if (req.method === "POST" && url.pathname === "/api/close") {
       if (!s) return new Response("sign in first", { status: 401 });

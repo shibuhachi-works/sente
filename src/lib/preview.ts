@@ -28,6 +28,8 @@ const SAMPLES: Sample[] = [
   { repo: "shop", number: 31, title: "Register the store description", days: 6, labels: ["human-task"], mine: true },
   { repo: "blog", number: 32, title: "Tidy up old images", days: 40 },
   { repo: "blog", number: 33, title: "Dark theme", days: 60, labels: ["cc-hold"] },
+  { repo: "old-site", number: 40, title: "Update the copyright year", days: 90 },
+  { repo: "old-site", number: 41, title: "Replace the old logo", days: 75, pr: { add: 3, del: 3, files: 1 } },
   { repo: "shop", number: 34, title: "Wait for the bank's reply", days: 12, labels: ["cc-wait"] },
 ];
 
@@ -44,7 +46,7 @@ export async function seedSamples(db: D1Database): Promise<void> {
   const me = JSON.stringify([SAMPLE_LOGIN]);
   await db.batch([
     db.prepare("INSERT OR IGNORE INTO users (id, login) VALUES (?, ?)").bind(uid, SAMPLE_LOGIN),
-    ...["shop", "blog", "library"].map((r) => db.prepare(
+    ...["shop", "blog", "library", "old-site"].map((r) => db.prepare(
       "INSERT OR REPLACE INTO repos (user_id, owner, name, installation_id, can_write, can_merge) VALUES (?, 'sample', ?, 1, ?, ?)",
     ).bind(uid, r, r === "library" ? 0 : 1, r === "library" ? 0 : 1)),
     ...SAMPLES.flatMap((s) => {
@@ -65,6 +67,8 @@ export async function seedSamples(db: D1Database): Promise<void> {
     // Last, so the samples count as present only once all of them are in.
     db.prepare("INSERT OR REPLACE INTO installations (user_id, installation_id, checked_at) VALUES (?, 1, datetime('now'))").bind(uid),
   ]);
+  // One hidden repo, to see how that looks. On its own, so a preview database without the column still works.
+  try { await db.prepare("UPDATE repos SET hidden = 1 WHERE user_id = ? AND name = 'old-site'").bind(uid).run(); } catch { /* before migration 0009 */ }
 }
 
 const FILES: GhFile[] = [
@@ -91,7 +95,7 @@ People asked if the misspelled page was the real shop. お客さんから「本�
 export async function sampleAction(req: Request): Promise<Response> {
   if (req.headers.get("x-sente") !== "1") return new Response("forbidden", { status: 403 });
   const { key } = (await req.json().catch(() => ({}))) as { key?: unknown };
-  const n = typeof key === "string" ? Number(/^github:sample\/[a-z]+#([0-9]+)$/.exec(key)?.[1]) : NaN;
+  const n = typeof key === "string" ? Number(/^github:sample\/[a-z-]+#([0-9]+)$/.exec(key)?.[1]) : NaN;
   if (!SAMPLES.some((s) => s.number === n)) return new Response("not found", { status: 404 });
   if (new URL(req.url).pathname === "/api/merge" && n === REFUSED) return new Response("this pull request changed; reload the page", { status: 409 });
   return Response.json({ ok: true });
