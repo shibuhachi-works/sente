@@ -80,7 +80,7 @@ dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weigh
 .ic{width:18px;height:18px;margin-inline-end:6px;vertical-align:-3px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .acct .ml{margin:6px 10px 0;font-size:12px;opacity:.7}.acct .langs{display:flex;gap:4px;flex-wrap:wrap;padding:0 4px}.acct .langs [aria-current]{padding:8px 10px;font-weight:700;border-radius:10px;background:var(--line)}
 .acct .out{border-top:1px solid var(--line);border-radius:0 0 10px 10px;margin-top:6px;color:var(--red)!important}
-.b-diff,.b-ask,.b-move{background:transparent;color:var(--skyink)}
+.b-diff,.b-body,.b-ask,.b-move{background:transparent;color:var(--skyink)}
 .diff{grid-column:1/-1;margin-top:6px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;max-height:70vh;overflow:auto;border:1px solid var(--line);border-radius:12px}
 .diff .df{border-top:1px solid var(--line)}.diff .df:first-child{border-top:0}
 .diff .dh{position:sticky;top:0;background:var(--card);padding:6px 10px;font-weight:700;display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
@@ -88,6 +88,8 @@ dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weigh
 .diff pre{margin:0;padding:4px 0;white-space:pre;overflow-x:auto}.diff pre span{display:block;padding:0 10px;min-width:max-content}
 .diff .ad{background:light-dark(#e6ffec,#12361f)}.diff .dl{background:light-dark(#ffebe9,#3d1418)}.diff .hk{color:var(--mut);background:light-dark(#f1f6fb,#10202f)}
 .diff .nt{padding:6px 10px;color:var(--mut);font-family:inherit}
+.body{grid-column:1/-1;margin-top:6px;max-height:70vh;overflow:auto;border:1px solid var(--line);border-radius:12px;font-size:14px}
+.body .tx{padding:10px 14px;white-space:pre-wrap;overflow-wrap:anywhere}.body .nt{margin:0;padding:10px 14px;color:var(--mut)}
 .filters{margin-top:18px;display:flex;flex-direction:column;gap:8px}
 .chips{display:flex;flex-wrap:wrap;gap:6px}.chip{min-height:40px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 14px;font-weight:700}
 .chip span{color:var(--mut);font-weight:400}.chip[aria-pressed=true]{background:var(--navy);border-color:var(--navy);color:#fff}.chip[aria-pressed=true] span{color:#fff;opacity:.85}
@@ -123,7 +125,7 @@ li[data-m=hold] .b-hold,li[data-m=wait] .b-wait,li[data-m=todo] .b-todo{display:
 
 /** Strings the script needs, as a JSON block (not executed, so the page keeps script-src 'self'). */
 function scriptStrings(t: Dict): string {
-  const s = { show: t.showChanges, hide: t.hideChanges, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), askDone: t.confirmClose("\u0000"), askSkip: t.confirmSkip("\u0000"), closeDone: t.closeDone, closeSkip: t.closeSkip, closedDone: t.closedDone, closedSkip: t.closedSkip, closeNote: t.confirmCloseNote, merged: t.doneMerge, hide1: t.hide, hideName: t.hideName("\u0001"), didHide: t.didHide, didShow: t.didShow, hideFailed: t.hideFailed, modes: { judge: t.modeJudge, work: t.modeWork }, gone: t.gone, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed, left: t.left("\u0001"), movedWork: t.movedWork, movedJudge: t.movedJudge, groups: { ready: t.groupReady, fix: t.groupFix, waiting: t.groupWaiting, other: t.others, hold: t.hold, wait: t.wait }, syncNow: t.syncNow, syncing: t.syncing, synced: t.synced, syncedPart: t.syncedPart, syncSoon: t.syncSoon, syncFailed: t.syncFailed, more50: t.showMore("\u0001"), askAi: t.askAi, askHead: t.askHead, askNote: t.askNote, askPr: t.askPr, askIssue: t.askIssue, copied: t.copied, copyFailed: t.copyFailed, noMatch: t.noMatch, allDone: t.allDone };
+  const s = { show: t.showChanges, hide: t.hideChanges, showBody: t.showBody, hideBody: t.hideBody, noBody: t.noBody, bodyCut: t.bodyCut, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), askDone: t.confirmClose("\u0000"), askSkip: t.confirmSkip("\u0000"), closeDone: t.closeDone, closeSkip: t.closeSkip, closedDone: t.closedDone, closedSkip: t.closedSkip, closeNote: t.confirmCloseNote, merged: t.doneMerge, hide1: t.hide, hideName: t.hideName("\u0001"), didHide: t.didHide, didShow: t.didShow, hideFailed: t.hideFailed, modes: { judge: t.modeJudge, work: t.modeWork }, gone: t.gone, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed, left: t.left("\u0001"), movedWork: t.movedWork, movedJudge: t.movedJudge, groups: { ready: t.groupReady, fix: t.groupFix, waiting: t.groupWaiting, other: t.others, hold: t.hold, wait: t.wait }, syncNow: t.syncNow, syncing: t.syncing, synced: t.synced, syncedPart: t.syncedPart, syncSoon: t.syncSoon, syncFailed: t.syncFailed, more50: t.showMore("\u0001"), askAi: t.askAi, askHead: t.askHead, askNote: t.askNote, askPr: t.askPr, askIssue: t.askIssue, copied: t.copied, copyFailed: t.copyFailed, noMatch: t.noMatch, allDone: t.allDone };
   return JSON.stringify(s).replace(/</g, "\\u003c");
 }
 
@@ -239,6 +241,10 @@ function version(x: { title: string; labels: string; assignees?: string | null }
 /** Copies words to hand to an AI. Which words fit depends on the card; the script adds its title, number and link. */
 const askButton = (what: keyof Dict["askAi"], t: Dict) => `<button class="b-ask" data-ask="${what}">${esc(t.askCopy)}</button>`;
 
+/** Opens the description under the card; the script asks for it only then. */
+const bodyButton = (t: Dict) => `<button class="b-body" data-body aria-expanded="false">${esc(t.showBody)}</button>`;
+const BODY_BOX = `<div class="body" hidden></div>`;
+
 /** The reasons a card comes early; shown only when cards are gone through one by one. */
 const why = (s: Score, t: Dict) => { const w = reasons(s, t); return w.length ? `<span class="why">${w.map((x) => `<span>${esc(x)}</span>`).join("")}</span>` : ""; };
 
@@ -251,14 +257,14 @@ function prItem(r: PrRow, group: Group, t: Dict, u: Turn, now: number): string {
     ? `<button class="b-merge" data-m="merge" data-sha="${esc(r.head_sha)}" data-t="${esc(`${r.repo} #${r.number}`)}">${esc(t.merge)}</button>` : "";
   return `<li data-k="${esc(keyOf(r))}" data-f="${group}" data-m="${markFrom(r.labels)}" data-w="${modeOf(true, labelsOf(r.labels), group)}" data-pr="1" data-repo="${esc(`${r.owner}/${r.repo}`)}"${turnData(u)} data-p="${sc.points}" data-s="${esc(findText(r.repo, r.number, r.title, r.labels))}" data-v="${version(r, [r.can_merge, r.head_sha, r.merge_state, r.checks, r.review, r.review_comments, r.additions, r.deletions, r.changed_files, r.reviewers || "[]"])}">` +
     `<span class="rr">${turnTags(u, t)}${esc(r.repo)} #${r.number}${mins === null ? "" : `<span class="est">${esc(t.est(mins))}</span>`}</span>${link(r.host, r.url, r.title)}` +
-    `<span class="rf">${facts(r, t).map(esc).join(" · ")}</span>${why(sc, t)}<span class="acts">${merge}<button class="b-diff" data-diff aria-expanded="false">${esc(t.showChanges)}</button>${askButton(group, t)}${modeButtons(t)}${sortButtons(t)}</span>` +
-    `<div class="diff" hidden></div></li>`;
+    `<span class="rf">${facts(r, t).map(esc).join(" · ")}</span>${why(sc, t)}<span class="acts">${merge}${bodyButton(t)}<button class="b-diff" data-diff aria-expanded="false">${esc(t.showChanges)}</button>${askButton(group, t)}${modeButtons(t)}${sortButtons(t)}</span>` +
+    `${BODY_BOX}<div class="diff" hidden></div></li>`;
 }
 
 function cardItem(c: CardRow, t: Dict, u: Turn, now: number): string {
   const sc = scoreOf({ isPr: !!c.is_pr, labels: labelsOf(c.labels), ...u, createdAt: c.created_at, now });
   return `<li data-k="${esc(keyOf(c))}" data-f="other" data-m="${markFrom(c.labels)}" data-w="${modeOf(!!c.is_pr, labelsOf(c.labels))}" data-pr="${c.is_pr ? 1 : 0}" data-repo="${esc(`${c.owner}/${c.repo}`)}"${turnData(u)} data-p="${sc.points}" data-s="${esc(findText(c.repo, c.number, c.title, c.labels))}" data-v="${version(c, [c.kind, c.can_close])}"><span class="rr">${turnTags(u, t)}<span class="tag">${esc(t.kind[c.kind] ?? c.kind)}</span>${esc(c.repo)} #${c.number}</span>` +
-    `${link(c.host, c.url, c.title)}${why(sc, t)}<span class="acts">${closeButtons(c, t)}${askButton(c.kind === "decision" || c.kind === "human" ? c.kind : "issue", t)}${modeButtons(t)}${sortButtons(t)}</span></li>`;
+    `${link(c.host, c.url, c.title)}${why(sc, t)}<span class="acts">${closeButtons(c, t)}${bodyButton(t)}${askButton(c.kind === "decision" || c.kind === "human" ? c.kind : "issue", t)}${modeButtons(t)}${sortButtons(t)}</span>${BODY_BOX}</li>`;
 }
 
 export type HomeData = { login: string; uid: number; urgent?: string[]; now?: number; rev?: number | null; week?: number; hidden?: string[]; theme?: Theme; groups: Record<Group, PrRow[]>; cards: CardRow[] };
@@ -445,20 +451,26 @@ const text=S.askHead.replace(/[\u0001-\u0003]/g,c=>put[c])+"\\n"+(a.href?a.href+
 try{await navigator.clipboard.writeText(text);say(S.copied)}catch(_){say(S.copyFailed,true)}});
 // 410: the card was merged or closed after this page was drawn. Take it out like a finished one.
 const dropCard=li=>{li.remove();count();toCard();say(S.gone)};
-const diffs=new WeakMap();
-const showDiff=async(b,li)=>{const box=li.querySelector(".diff");if(!box)return;
-if(!box.hidden){box.hidden=true;b.textContent=S.show;b.setAttribute("aria-expanded","false");return}
-box.hidden=false;b.textContent=S.hide;b.setAttribute("aria-expanded","true");if(diffs.has(li))return;
-box.textContent="";const w=document.createElement("p");w.className="nt";w.textContent=S.loading;box.append(w);
-let d=null,why="";try{const r=await fetch("/api/files",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k})});
+const el=(t,c,x)=>{const n=document.createElement(t);if(c)n.className=c;if(x!=null)n.textContent=x;return n};
+// A box under the card that a button opens and closes. What it shows is asked for once, the first time it opens.
+const panel=(at,cls,url,show,hide,fill)=>{const got=new WeakSet();
+document.addEventListener("click",async e=>{const b=e.target.closest(at);if(!b)return;const li=b.closest("li"),box=li.querySelector(cls);if(!box)return;
+if(!box.hidden){box.hidden=true;b.textContent=show;b.setAttribute("aria-expanded","false");return}
+box.hidden=false;b.textContent=hide;b.setAttribute("aria-expanded","true");if(got.has(li))return;
+box.textContent="";box.append(el("p","nt",S.loading));
+let d=null,why="";try{const r=await fetch(url,{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k})});
 if(r.status===410){dropCard(li);return}if(r.ok)d=await r.json();else why=await r.text()}catch(_){}
-box.textContent="";if(!d){const e=document.createElement("p");e.className="nt";e.textContent=why||S.failed;box.append(e);return}
-diffs.set(li,d);const el=(t,c,x)=>{const n=document.createElement(t);if(c)n.className=c;if(x!=null)n.textContent=x;return n};
+box.textContent="";if(!d){box.append(el("p","nt",why||S.failed));return}
+got.add(li);fill(box,d)})};
+// Other people wrote the description: it goes in as text only, never as HTML.
+panel("button[data-body]",".body","/api/body",S.showBody,S.hideBody,(box,d)=>{
+if(!d.text){box.append(el("p","nt",S.noBody));return}
+box.append(el("div","tx",d.text));if(d.cut)box.append(el("p","nt",S.bodyCut))});
+panel("button[data-diff]",".diff","/api/files",S.show,S.hide,(box,d)=>{
 for(const f of d.files){const df=el("div","df");const h=el("div","dh");h.append(el("span","",f.from?f.from+" → "+f.name:f.name),el("span","st",f.status),el("span","a","+"+f.add),el("span","d","-"+f.del));df.append(h);
 if(f.patch==null){df.append(el("p","nt",S.noPatch))}else{const pre=el("pre");for(const line of f.patch.split("\\n")){const c=line[0];pre.append(el("span",c==="+"?"ad":c==="-"?"dl":c==="@"?"hk":"",line||" "))}df.append(pre);if(f.cut)df.append(el("p","nt",S.cut))}
 box.append(df)}
-if(d.more)box.append(el("p","nt",d.total==null?S.moreU.replace("\\u0001",String(d.files.length)):S.more.replace("\\u0001",String(d.files.length)).replace("\\u0002",String(d.total))))};
-document.addEventListener("click",e=>{const b=e.target.closest("button[data-diff]");if(b)showDiff(b,b.closest("li"))});
+if(d.more)box.append(el("p","nt",d.total==null?S.moreU.replace("\\u0001",String(d.files.length)):S.more.replace("\\u0001",String(d.files.length)).replace("\\u0002",String(d.total))))});
 const lock=(li,on)=>{li.querySelectorAll("button[data-m],button[data-to]").forEach(x=>x.disabled=on);if(on)li.dataset.busy="1";else delete li.dataset.busy};
 // To the other tab, and back with Undo.
 document.addEventListener("click",async e=>{const b=e.target.closest("button[data-to]");if(!b)return;const li=b.closest("li");if(li.dataset.busy)return;
