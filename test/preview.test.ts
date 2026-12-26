@@ -13,6 +13,7 @@ function fakeD1() {
     bind: (...a: unknown[]) => stmt(sql, a),
     all: async () => ({ results: db.prepare(sql).all(...(args as never[])) }),
     first: async () => db.prepare(sql).get(...(args as never[])) ?? null,
+    run: async () => db.prepare(sql).run(...(args as never[])),
     _exec: () => db.prepare(sql).run(...(args as never[])),
   });
   const DB = { prepare: (sql: string) => stmt(sql), batch: async (l: { _exec: () => unknown }[]) => { batches++; return l.map((s) => s._exec()); } };
@@ -35,6 +36,7 @@ test("a preview shows the made-up cards without signing in, and says so", async 
   for (const g of ["ready", "fix", "waiting", "other"]) assert.match(page, new RegExp(`data-f="${g}"`), g);
   for (const m of ["todo", "hold", "wait"]) assert.match(page, new RegExp(`data-m="${m}" data-w`), m);
   assert.match(page, /data-ff="urgent"/); assert.match(page, /data-ff="mine"/);
+  assert.match(page, /data-show="sample\/old-site"/); assert.doesNotMatch(page, /data-k="github:sample\/old-site/);
   assert.doesNotMatch(page, /avatars\.githubusercontent\.com\/u\//);
   await call("GET", "/");
   assert.equal(batches(), 1, "a second visit writes nothing");

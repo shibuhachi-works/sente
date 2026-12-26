@@ -19,7 +19,7 @@ export const TOOLS = [
   {
     name: "list_cards",
     title: "List cards to deal with",
-    description: "The person's open pull requests and issues from sente, in the order sente would deal with them (urgent first, then their own, then by kind and age). Read only.",
+    description: "The person's open pull requests and issues from sente, in the order sente would deal with them (urgent first, then their own, then by kind and age). Repositories the person hid in sente are left out, except their urgent cards, unless repo names one. Read only.",
     inputSchema: {
       type: "object",
       properties: {
@@ -114,10 +114,11 @@ export function listArgs(a: ListArgs): { mode: string; state: string; repo: stri
   return { mode, state, type, repo: typeof a.repo === "string" ? a.repo.toLowerCase() : "", limit };
 }
 
-export function listCards(all: Seen[], a: Exclude<ReturnType<typeof listArgs>, string>) {
-  const hits = all.filter((c) => (a.mode === "all" || c.mode === a.mode) && (a.state === "all" || c.state === a.state) &&
+/** Cards of repos the person hid stay out as on the page, unless they are urgent or that repo is asked for by name. */
+export function listCards(all: Seen[], a: Exclude<ReturnType<typeof listArgs>, string>, hidden: string[] = []) {
+  const hits = all.filter((c) => (a.repo || c.urgent || !hidden.includes(c.repo)) && (a.mode === "all" || c.mode === a.mode) && (a.state === "all" || c.state === a.state) &&
     (a.type === "all" || c.type === a.type) && (!a.repo || c.repo.toLowerCase() === a.repo));
-  return { note: NOTE, total: hits.length, shown: Math.min(hits.length, a.limit), cards: hits.slice(0, a.limit) };
+  return { note: NOTE, ...(hidden.length ? { hidden_repos: hidden } : {}), total: hits.length, shown: Math.min(hits.length, a.limit), cards: hits.slice(0, a.limit) };
 }
 
 const CARD_RE = /^([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)#([0-9]+)$/;

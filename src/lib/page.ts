@@ -104,6 +104,7 @@ li[data-w=work] .to-work,li[data-w=judge] .to-judge,li[data-w=judge] .est{displa
 .urg{margin-top:14px;background:var(--redbg);border:2px solid var(--red);border-radius:22px;padding:14px 20px}.urg[hidden]{display:none}.urg h2{color:var(--red)}.urg h2 .n{background:var(--red);color:#fff}.urg li{padding:0;border-color:var(--red)}.urg .rp:hover b{text-decoration:underline}.urg .more{border-color:var(--red);color:var(--red)}
 .page[hidden]{display:none}.nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(116px,1fr));gap:10px;margin:0}.nums div{background:var(--bg);border-radius:16px;padding:12px 14px;display:flex;flex-direction:column-reverse;justify-content:flex-end}.nums dt{font-size:13px;color:var(--mut);font-weight:700}.nums dd{margin:0;font-size:30px;font-weight:900;line-height:1.2}
 .rp{width:100%;min-height:56px;border:0;background:transparent;text-align:start;padding:8px 2px;grid-column:1/-1}.rp b{display:block;overflow-wrap:anywhere}.rp small{color:var(--mut)}
+#pg-repos li{grid-template-columns:minmax(0,1fr) auto;padding:4px 0}#pg-repos .rp{grid-column:1}.b-hide{min-height:44px;border:2px solid var(--line);border-radius:12px;background:transparent;font-weight:900;padding:0 14px}.hidr{margin-top:20px}.pages small{margin-inline-start:6px;font-weight:700;font-size:12px}
 li[data-m=hold] .b-hold,li[data-m=wait] .b-wait,li[data-m=todo] .b-todo{display:none}
 .tag.tu,.tag.ty{color:#fff;padding:1px 8px;border-radius:8px}.tag.tu{background:var(--org)}.tag.ty{background:var(--navy)}
 .more{width:100%;min-height:48px;margin-top:8px;border:2px solid var(--line);border-radius:14px;background:transparent;font-weight:900}.more[hidden]{display:none}
@@ -122,7 +123,7 @@ li[data-m=hold] .b-hold,li[data-m=wait] .b-wait,li[data-m=todo] .b-todo{display:
 
 /** Strings the script needs, as a JSON block (not executed, so the page keeps script-src 'self'). */
 function scriptStrings(t: Dict): string {
-  const s = { show: t.showChanges, hide: t.hideChanges, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), askDone: t.confirmClose("\u0000"), askSkip: t.confirmSkip("\u0000"), closeDone: t.closeDone, closeSkip: t.closeSkip, closedDone: t.closedDone, closedSkip: t.closedSkip, closeNote: t.confirmCloseNote, merged: t.doneMerge, modes: { judge: t.modeJudge, work: t.modeWork }, gone: t.gone, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed, left: t.left("\u0001"), movedWork: t.movedWork, movedJudge: t.movedJudge, groups: { ready: t.groupReady, fix: t.groupFix, waiting: t.groupWaiting, other: t.others, hold: t.hold, wait: t.wait }, syncNow: t.syncNow, syncing: t.syncing, synced: t.synced, syncedPart: t.syncedPart, syncSoon: t.syncSoon, syncFailed: t.syncFailed, more50: t.showMore("\u0001"), askAi: t.askAi, askHead: t.askHead, askNote: t.askNote, askPr: t.askPr, askIssue: t.askIssue, copied: t.copied, copyFailed: t.copyFailed, noMatch: t.noMatch, allDone: t.allDone };
+  const s = { show: t.showChanges, hide: t.hideChanges, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), askDone: t.confirmClose("\u0000"), askSkip: t.confirmSkip("\u0000"), closeDone: t.closeDone, closeSkip: t.closeSkip, closedDone: t.closedDone, closedSkip: t.closedSkip, closeNote: t.confirmCloseNote, merged: t.doneMerge, hide1: t.hide, hideName: t.hideName("\u0001"), didHide: t.didHide, didShow: t.didShow, hideFailed: t.hideFailed, modes: { judge: t.modeJudge, work: t.modeWork }, gone: t.gone, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed, left: t.left("\u0001"), movedWork: t.movedWork, movedJudge: t.movedJudge, groups: { ready: t.groupReady, fix: t.groupFix, waiting: t.groupWaiting, other: t.others, hold: t.hold, wait: t.wait }, syncNow: t.syncNow, syncing: t.syncing, synced: t.synced, syncedPart: t.syncedPart, syncSoon: t.syncSoon, syncFailed: t.syncFailed, more50: t.showMore("\u0001"), askAi: t.askAi, askHead: t.askHead, askNote: t.askNote, askPr: t.askPr, askIssue: t.askIssue, copied: t.copied, copyFailed: t.copyFailed, noMatch: t.noMatch, allDone: t.allDone };
   return JSON.stringify(s).replace(/</g, "\\u003c");
 }
 
@@ -260,10 +261,20 @@ function cardItem(c: CardRow, t: Dict, u: Turn, now: number): string {
     `${link(c.host, c.url, c.title)}${why(sc, t)}<span class="acts">${closeButtons(c, t)}${askButton(c.kind === "decision" || c.kind === "human" ? c.kind : "issue", t)}${modeButtons(t)}${sortButtons(t)}</span></li>`;
 }
 
-export type HomeData = { login: string; uid: number; urgent?: string[]; now?: number; rev?: number | null; week?: number; theme?: Theme; groups: Record<Group, PrRow[]>; cards: CardRow[] };
+export type HomeData = { login: string; uid: number; urgent?: string[]; now?: number; rev?: number | null; week?: number; hidden?: string[]; theme?: Theme; groups: Record<Group, PrRow[]>; cards: CardRow[] };
 
 /** The signed-in page: ready PRs first and largest, then the PRs that need something, then the other cards. */
-export function homeBody(lang: Lang, d: HomeData): string {
+export function homeBody(lang: Lang, all0: HomeData): string {
+  // Repos the person hid: their cards are left out before anything is counted, except the urgent ones.
+  const hidden = all0.hidden ?? [], off = new Map(hidden.map((r) => [r, 0]));
+  const see = (x: PrRow | CardRow) => {
+    const r = `${x.owner}/${x.repo}`, n = off.get(r);
+    if (n === undefined) return true;
+    off.set(r, n + 1);
+    return turnOf(x, all0.login, all0.urgent ?? []).urgent;
+  };
+  const g0 = all0.groups;
+  const d: HomeData = hidden.length ? { ...all0, groups: { ready: g0.ready.filter(see), fix: g0.fix.filter(see), waiting: g0.waiting.filter(see) }, cards: all0.cards.filter(see) } : all0;
   const t = DICT[lang];
   const titles: Record<Group, string> = { ready: t.groupReady, fix: t.groupFix, waiting: t.groupWaiting };
   const urg = d.urgent ?? [], now = d.now ?? Date.now();
@@ -312,14 +323,16 @@ export function homeBody(lang: Lang, d: HomeData): string {
   const news = d.rev == null ? "" : `<div class="news" id="news" data-rev="${Number(d.rev)}" role="status"><span hidden>${esc(t.news)} <button type="button">${esc(t.newsShow)}</button></span></div>`;
   // Three pages in one: the cards, the numbers and the repos. The script fills the last two from the cards, so they
   // stay right as cards are cleared.
-  const pageTab = (p: string, label: string) => `<button type="button" data-page="${p}" aria-pressed="${p === "do"}">${esc(label)}</button>`;
-  const pages = total || d.week ? `<div class="pages" role="group" aria-label="${esc(t.pagesView)}">${pageTab("do", t.pageDo)}${pageTab("all", t.pageAll)}${pageTab("repos", t.pageRepos)}</div>` : "";
+  const pageTab = (p: string, label: string, note = "") => `<button type="button" data-page="${p}" aria-pressed="${p === "do"}">${esc(label)}${note ? `<small>${esc(note)}</small>` : ""}</button>`;
+  const pages = total || d.week || hidden.length ? `<div class="pages" role="group" aria-label="${esc(t.pagesView)}">${pageTab("do", t.pageDo)}${pageTab("all", t.pageAll)}${pageTab("repos", t.pageRepos, hidden.length ? t.nHidden(hidden.length) : "")}</div>` : "";
   // Urgent cards still to do, above the tabs, so none is missed while another tab or page is open. The script fills it.
   const urgent = nUrgent ? `<div class="urg" id="urg" role="region" aria-label="${esc(t.urgentTag)}" hidden><h2>${esc(t.urgentTag)} <span class="n"></span></h2><ul id="urgl"></ul><button type="button" class="more" id="urgm" hidden></button></div>` : "";
   const num = (id: string, label: string, n = 0) => `<div><dt>${esc(label)}</dt><dd id="${id}">${n}</dd></div>`;
   const numbers = `<div class="page sec" id="pg-all" hidden><h2>${esc(t.numbersNow)}</h2><dl class="nums">${num("n-ready", t.groupReady)}${num("n-fix", t.groupFix)}${num("n-waiting", t.groupWaiting)}${num("n-other", t.others)}${num("n-hold", t.hold)}${num("n-wait", t.wait)}</dl>` +
     `<h2 style="margin-top:20px">${esc(t.numbersWeek)}</h2><dl class="nums">${num("n-week", t.clearedWeek, d.week ?? 0)}</dl></div>`;
-  const repoPage = `<div class="page sec" id="pg-repos" hidden><h2>${esc(t.pageRepos)}</h2><p class="empty">${esc(t.reposNote)}</p><ul id="rpl"></ul></div>`;
+  const repoPage = `<div class="page sec" id="pg-repos" hidden><h2>${esc(t.pageRepos)}</h2><p class="empty">${esc(t.reposNote)}</p><ul id="rpl"></ul>` +
+    (hidden.length ? `<h2 class="hidr">${esc(t.hiddenRepos)} <span class="n">${hidden.length}</span></h2><p class="empty">${esc(t.hiddenNote)}</p><ul>` +
+      hidden.map((r) => `<li><span class="rp"><b>${esc(r)}</b><small>${esc(t.nCards(off.get(r) ?? 0))}</small></span><button type="button" class="b-hide" data-show="${esc(r)}" aria-label="${esc(t.unhideName(r))}">${esc(t.unhide)}</button></li>`).join("") + `</ul>` : "") + `</div>`;
   return news + head + urgent + pages + `<div class="page" id="pg-do">${filters}${prs}${cards}${up}</div>` + numbers + repoPage + dialog + `<div class="toast" id="toast" role="status" aria-live="polite"></div>` +
     `<script type="application/json" id="strings">${scriptStrings(t)}</script><script src="/app.js"></script>`;
 }
@@ -368,8 +381,10 @@ const tally=()=>{const sum={},by=new Map();document.querySelectorAll("li[data-k]
 const r=by.get(li.dataset.repo)||{n:0};r[k]=(r[k]||0)+1;r.n++;by.set(li.dataset.repo,r)});
 KINDS.forEach(k=>{const n=document.getElementById("n-"+k);if(n)n.textContent=sum[k]||0});
 const ul=document.getElementById("rpl");if(!ul)return;ul.textContent="";
-[...by].sort((a,b)=>b[1].n-a[1].n||a[0].localeCompare(b[0])).forEach(([name,r])=>{const li=document.createElement("li"),b=document.createElement("button"),t=document.createElement("b"),s=document.createElement("small");
-b.type="button";b.className="rp";b.dataset.rp=name;t.textContent=name;s.textContent=KINDS.filter(k=>r[k]).map(k=>S.groups[k]+" "+r[k]).join(" · ");b.append(t,s);li.append(b);ul.append(li)})};
+// A hidden repo has its own list below, even when an urgent card of it is on the page.
+const off=new Set([...document.querySelectorAll("[data-show]")].map(b=>b.dataset.show));
+[...by].filter(([name])=>!off.has(name)).sort((a,b)=>b[1].n-a[1].n||a[0].localeCompare(b[0])).forEach(([name,r])=>{const li=document.createElement("li"),b=document.createElement("button"),t=document.createElement("b"),s=document.createElement("small");
+b.type="button";b.className="rp";b.dataset.rp=name;t.textContent=name;s.textContent=KINDS.filter(k=>r[k]).map(k=>S.groups[k]+" "+r[k]).join(" · ");b.append(t,s);const h=document.createElement("button");h.type="button";h.className="b-hide";h.dataset.hide=name;h.textContent=S.hide1;h.setAttribute("aria-label",S.hideName.replace("\\u0001",()=>name));li.append(b,h);ul.append(li)})};
 let pg="do";
 // Urgent cards from both tabs, first ones first. Only a few at once, so the page below stays in reach on a phone.
 const URG=3;let urgAll=false;
@@ -484,6 +499,13 @@ if(nw){setInterval(news,60000);document.addEventListener("visibilitychange",()=>
 nw.querySelector("button").onclick=()=>redraw()}
 const redraw=msg=>{const li=document.body.classList.contains("one")&&document.querySelector("li[data-k]:not([hidden])");
 try{sessionStorage.setItem("sente.keep",JSON.stringify({msg,pg,md,pin:li?li.dataset.k:"",put:[...putOff],sg,ff,q:fq?fq.value:"",pr:fpr?fpr.value:"",rp:frepo?frepo.value:""}))}catch(_){}location.reload()};
+// Hide a repo or show it again. The server decides what is on the page, so it is drawn again, in the same place.
+document.addEventListener("click",async e=>{const b=e.target.closest("[data-hide],[data-show]");if(!b||b.disabled)return;b.disabled=true;const hidden=!!b.dataset.hide;let ok=false;
+try{ok=(await fetch("/api/repo",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({repo:b.dataset.hide||b.dataset.show,hidden})})).ok}catch(_){}
+if(!ok){b.disabled=false;say(S.hideFailed,true);return}
+// A card's button still at work is waited for: its answer would be lost with the page.
+while(document.querySelector("li[data-busy]"))await new Promise(r=>setTimeout(r,200));
+redraw(hidden?S.didHide:S.didShow)});
 const sy=document.getElementById("sync");if(sy)sy.onclick=async()=>{sy.disabled=true;sy.textContent=S.syncing;let r=null,d={};
 try{r=await fetch("/api/refresh",{method:"POST",headers:{"x-sente":"1"}});if(r.ok)d=await r.json()}catch(_){}
 sy.disabled=false;sy.textContent=S.syncNow;
