@@ -105,6 +105,8 @@ li[data-w=work] .to-work,li[data-w=judge] .to-judge,li[data-w=judge] .est{displa
 .pages{display:flex;gap:6px;margin-top:14px;border-bottom:2px solid var(--line)}.pages button{min-height:48px;border:0;background:transparent;color:var(--mut);font-weight:900;padding:0 18px;border-bottom:4px solid transparent;margin-bottom:-2px}.pages button[aria-pressed=true]{color:var(--ink);border-color:var(--org)}
 .urg{margin-top:14px;background:var(--redbg);border:2px solid var(--red);border-radius:22px;padding:14px 20px}.urg[hidden]{display:none}.urg h2{color:var(--red)}.urg h2 .n{background:var(--red);color:#fff}.urg li{padding:0;border-color:var(--red)}.urg .rp:hover b{text-decoration:underline}.urg .more{border-color:var(--red);color:var(--red)}
 .page[hidden]{display:none}.nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(116px,1fr));gap:10px;margin:0}.nums div{background:var(--bg);border-radius:16px;padding:12px 14px;display:flex;flex-direction:column-reverse;justify-content:flex-end}.nums dt{font-size:13px;color:var(--mut);font-weight:700}.nums dd{margin:0;font-size:30px;font-weight:900;line-height:1.2}
+.nums button{border:2px solid transparent;background:var(--bg);color:var(--ink);border-radius:16px;padding:10px 12px;text-align:start;display:flex;flex-direction:column}.nums button b{font-size:30px;font-weight:900;line-height:1.2}.nums button span{font-size:13px;color:var(--mut);font-weight:700}.nums button:hover{border-color:var(--line)}.nums button[aria-pressed=true]{border-color:var(--org)}
+#ov h2{margin-top:20px;scroll-margin-top:12px}#ov .frow{margin-bottom:8px}#ov .frow select{max-width:100%}#ovl li{padding:0}#ovl .rp:hover b{text-decoration:underline}
 .rp{width:100%;min-height:56px;border:0;background:transparent;text-align:start;padding:8px 2px;grid-column:1/-1}.rp b{display:block;overflow-wrap:anywhere}.rp small{color:var(--mut)}
 #pg-repos li{grid-template-columns:minmax(0,1fr) auto;padding:4px 0}#pg-repos .rp{grid-column:1}.b-hide{min-height:44px;border:2px solid var(--line);border-radius:12px;background:transparent;font-weight:900;padding:0 14px}.hidr{margin-top:20px}.pages small{margin-inline-start:6px;font-weight:700;font-size:12px}
 li[data-m=hold] .b-hold,li[data-m=wait] .b-wait,li[data-m=todo] .b-todo{display:none}
@@ -123,9 +125,13 @@ li[data-m=hold] .b-hold,li[data-m=wait] .b-wait,li[data-m=todo] .b-todo{display:
 .up h2{margin:18px 0 6px;font-size:16px}.up li{display:block;padding:0}.up li button{width:100%;min-height:48px;border:0;background:transparent;text-align:start;padding:8px 2px;overflow-wrap:anywhere}.up li small{display:block;color:var(--mut)}
 @media (max-width:560px){.acct .who{display:none}li{grid-template-columns:1fr}.acts{grid-column:1;grid-row:auto;justify-content:flex-start;max-width:none}.head{padding:16px}.badge{width:72px;height:72px}.badge b{font-size:28px}}`;
 
+type Kind = Group | "other" | "hold" | "wait";
+/** What the numbers count, in the order shown. A held or waiting card counts there, not under its kind. */
+const kindNames = (t: Dict): Record<Kind, string> => ({ ready: t.groupReady, fix: t.groupFix, waiting: t.groupWaiting, other: t.others, hold: t.hold, wait: t.wait });
+
 /** Strings the script needs, as a JSON block (not executed, so the page keeps script-src 'self'). */
 function scriptStrings(t: Dict): string {
-  const s = { show: t.showChanges, hide: t.hideChanges, showBody: t.showBody, hideBody: t.hideBody, noBody: t.noBody, bodyCut: t.bodyCut, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), askDone: t.confirmClose("\u0000"), askSkip: t.confirmSkip("\u0000"), closeDone: t.closeDone, closeSkip: t.closeSkip, closedDone: t.closedDone, closedSkip: t.closedSkip, closeNote: t.confirmCloseNote, merged: t.doneMerge, errors: t.errors, openGh: t.openOnGitHub, fileStatus: t.fileStatus, hide1: t.hide, hideName: t.hideName("\u0001"), didHide: t.didHide, didShow: t.didShow, hideFailed: t.hideFailed, modes: { judge: t.modeJudge, work: t.modeWork }, gone: t.gone, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed, left: t.left("\u0001"), movedWork: t.movedWork, movedJudge: t.movedJudge, groups: { ready: t.groupReady, fix: t.groupFix, waiting: t.groupWaiting, other: t.others, hold: t.hold, wait: t.wait }, syncNow: t.syncNow, syncing: t.syncing, synced: t.synced, syncedPart: t.syncedPart, syncSoon: t.syncSoon, syncFailed: t.syncFailed, more50: t.showMore("\u0001"), askAi: t.askAi, askHead: t.askHead, askNote: t.askNote, askPr: t.askPr, askIssue: t.askIssue, copied: t.copied, copyFailed: t.copyFailed, noMatch: t.noMatch, allDone: t.allDone };
+  const s = { show: t.showChanges, hide: t.hideChanges, showBody: t.showBody, hideBody: t.hideBody, noBody: t.noBody, bodyCut: t.bodyCut, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), askDone: t.confirmClose("\u0000"), askSkip: t.confirmSkip("\u0000"), closeDone: t.closeDone, closeSkip: t.closeSkip, closedDone: t.closedDone, closedSkip: t.closedSkip, closeNote: t.confirmCloseNote, merged: t.doneMerge, errors: t.errors, openGh: t.openOnGitHub, fileStatus: t.fileStatus, hide1: t.hide, hideName: t.hideName("\u0001"), didHide: t.didHide, didShow: t.didShow, hideFailed: t.hideFailed, modes: { judge: t.modeJudge, work: t.modeWork }, gone: t.gone, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed, left: t.left("\u0001"), movedWork: t.movedWork, movedJudge: t.movedJudge, groups: kindNames(t), syncNow: t.syncNow, syncing: t.syncing, synced: t.synced, syncedPart: t.syncedPart, syncSoon: t.syncSoon, syncFailed: t.syncFailed, more50: t.showMore("\u0001"), askAi: t.askAi, askHead: t.askHead, askNote: t.askNote, askPr: t.askPr, askIssue: t.askIssue, copied: t.copied, copyFailed: t.copyFailed, noMatch: t.noMatch, allDone: t.allDone };
   return JSON.stringify(s).replace(/</g, "\\u003c");
 }
 
@@ -299,6 +305,8 @@ export function homeBody(lang: Lang, all0: HomeData): string {
     .map((g) => `<section class="sec ${g}"><h2>${esc(titles[g])} <span class="n">${d.groups[g].length}</span></h2>` +
       `<ul>${turnFirst(d.groups[g], tu).map((r) => prItem(r, g, t, tu(r), now)).join("")}</ul>${more}</section>`).join("");
   const repos = [...new Set([...d.groups.ready, ...d.groups.fix, ...d.groups.waiting, ...d.cards].map((x) => `${x.owner}/${x.repo}`))].sort();
+  const prSelect = (id: string) => `<select id="${id}" aria-label="${esc(t.filterPrIssue)}"><option value="">${esc(t.bothPrIssue)}</option><option value="1">${esc(t.onlyPr)}</option><option value="0">${esc(t.onlyIssue)}</option></select>`;
+  const repoSelect = (id: string) => `<select id="${id}" aria-label="${esc(t.filterRepo)}"><option value="">${esc(t.allRepos)}</option>${repos.map((r) => `<option value="${esc(r)}">${esc(r)}</option>`).join("")}</select>`;
   const chip = (f: string, label: string, n: number) => `<button type="button" class="chip" data-ff="${f}" aria-pressed="${f === ""}">${esc(label)} <span>${n}</span></button>`;
   const total = prCount + d.cards.length;
   const all = [...d.groups.ready, ...d.groups.fix, ...d.groups.waiting, ...d.cards];
@@ -319,8 +327,7 @@ export function homeBody(lang: Lang, all0: HomeData): string {
     (d.cards.length ? chip("other", t.others, d.cards.length) : "") +
     (nUrgent ? chip("urgent", t.urgentTag, nUrgent) : "") + (nMine ? chip("mine", t.mineTag, nMine) : "") + `</div>` +
     `<div class="frow"><input type="search" id="fq" placeholder="${esc(t.searchPlaceholder)}" aria-label="${esc(t.searchPlaceholder)}">` +
-    `<select id="fpr" aria-label="${esc(t.filterPrIssue)}"><option value="">${esc(t.bothPrIssue)}</option><option value="1">${esc(t.onlyPr)}</option><option value="0">${esc(t.onlyIssue)}</option></select>` +
-    `<select id="frepo" aria-label="${esc(t.filterRepo)}"><option value="">${esc(t.allRepos)}</option>${repos.map((r) => `<option value="${esc(r)}">${esc(r)}</option>`).join("")}</select></div>` +
+    `${prSelect("fpr")}${repoSelect("frepo")}</div>` +
     `<p class="nomatch" id="nomatch" hidden>${esc(t.noMatch)}</p></div>` +
     `<div class="view"><div class="segs" role="group" aria-label="${esc(t.viewMode)}"><button type="button" class="seg" data-view="one" aria-pressed="true">${esc(t.viewOne)}</button>` +
     `<button type="button" class="seg" data-view="list" aria-pressed="false">${esc(t.viewList)}</button></div><span id="left"></span></div>` : "";
@@ -339,9 +346,16 @@ export function homeBody(lang: Lang, all0: HomeData): string {
   const pages = total || d.week || hidden.length ? `<div class="pages" role="group" aria-label="${esc(t.pagesView)}">${pageTab("do", t.pageDo)}${pageTab("all", t.pageAll)}${pageTab("repos", t.pageRepos, hidden.length ? t.nHidden(hidden.length) : "")}</div>` : "";
   // Urgent cards still to do, above the tabs, so none is missed while another tab or page is open. The script fills it.
   const urgent = nUrgent ? `<div class="urg" id="urg" role="region" aria-label="${esc(t.urgentTag)}" hidden><h2>${esc(t.urgentTag)} <span class="n"></span></h2><ul id="urgl"></ul><button type="button" class="more" id="urgm" hidden></button></div>` : "";
-  const num = (id: string, label: string, n = 0) => `<div><dt>${esc(label)}</dt><dd id="${id}">${n}</dd></div>`;
-  const numbers = `<div class="page sec" id="pg-all" hidden><h2>${esc(t.numbersNow)}</h2><dl class="nums">${num("n-ready", t.groupReady)}${num("n-fix", t.groupFix)}${num("n-waiting", t.groupWaiting)}${num("n-other", t.others)}${num("n-hold", t.hold)}${num("n-wait", t.wait)}</dl>` +
-    `<h2 style="margin-top:20px">${esc(t.numbersWeek)}</h2><dl class="nums">${num("n-week", t.clearedWeek, d.week ?? 0)}</dl></div>`;
+  const num = (k: Kind) => `<button type="button" data-num="${k}" aria-pressed="false"><b id="n-${k}">0</b><span>${esc(kinds[k])}</span></button>`;
+  const kinds = kindNames(t), KINDS = Object.keys(kinds) as Kind[];
+  // Every open card, whatever its tab and sorting. The script fills the list; a number above is a filter for it.
+  const overview = total ? `<div id="ov"><h2 id="ovh">${esc(t.allOpen)} <span class="n" id="ovn" role="status"></span></h2><div class="frow" role="search">` +
+    `<input type="search" id="oq" placeholder="${esc(t.searchPlaceholder)}" aria-label="${esc(t.searchPlaceholder)}">` +
+    `<select id="ok" aria-label="${esc(t.filterState)}"><option value="">${esc(t.allStates)}</option>${KINDS.map((k) => `<option value="${k}">${esc(kinds[k])}</option>`).join("")}</select>` +
+    `${prSelect("opr")}${repoSelect("orepo")}</div>` +
+    `<p class="empty" id="ovx" hidden>${esc(t.noMatch)}</p><ul id="ovl"></ul><button type="button" class="more" id="ovm" hidden></button></div>` : "";
+  const numbers = `<div class="page sec" id="pg-all" hidden><h2>${esc(t.numbersNow)}</h2><div class="nums">${KINDS.map(num).join("")}</div>` +
+    `<h2 style="margin-top:20px">${esc(t.numbersWeek)}</h2><dl class="nums"><div><dt>${esc(t.clearedWeek)}</dt><dd id="n-week">${d.week ?? 0}</dd></div></dl>${overview}</div>`;
   const repoPage = `<div class="page sec" id="pg-repos" hidden><h2>${esc(t.pageRepos)}</h2><p class="empty">${esc(t.reposNote)}</p><ul id="rpl"></ul>` +
     (hidden.length ? `<h2 class="hidr">${esc(t.hiddenRepos)} <span class="n">${hidden.length}</span></h2><p class="empty">${esc(t.hiddenNote)}</p><ul>` +
       hidden.map((r) => `<li><span class="rp"><b>${esc(r)}</b><small>${esc(t.nCards(off.get(r) ?? 0))}</small></span><button type="button" class="b-hide" data-show="${esc(r)}" aria-label="${esc(t.unhideName(r))}">${esc(t.unhide)}</button></li>`).join("") + `</ul>` : "") + `</div>`;
@@ -391,8 +405,9 @@ document.querySelectorAll("section.sec").forEach(s=>{const all=[...s.querySelect
 document.querySelectorAll("[data-mode]").forEach(b=>{b.querySelector("span").textContent=per[b.dataset.mode]});
 const nm=document.getElementById("nomatch");if(nm){nm.hidden=any>0||!document.querySelector("li[data-k]");nm.textContent=sg==="todo"&&!ff&&!pr&&!rp&&!q?S.allDone:S.noMatch}};
 // The numbers and the repos, counted from the cards. A held or waiting card counts there, not under its kind.
+const kindOf=li=>li.dataset.m==="todo"?li.dataset.f:li.dataset.m;
 const KINDS=["ready","fix","waiting","other","hold","wait"];
-const tally=()=>{const sum={},by=new Map();document.querySelectorAll("li[data-k]").forEach(li=>{const k=li.dataset.m==="todo"?li.dataset.f:li.dataset.m;sum[k]=(sum[k]||0)+1;
+const tally=()=>{const sum={},by=new Map();document.querySelectorAll("li[data-k]").forEach(li=>{const k=kindOf(li);sum[k]=(sum[k]||0)+1;
 const r=by.get(li.dataset.repo)||{n:0};r[k]=(r[k]||0)+1;r.n++;by.set(li.dataset.repo,r)});
 KINDS.forEach(k=>{const n=document.getElementById("n-"+k);if(n)n.textContent=sum[k]||0});
 const ul=document.getElementById("rpl");if(!ul)return;ul.textContent="";
@@ -408,13 +423,28 @@ box.hidden=!l.length;box.querySelector(".n").textContent=l.length;const ul=docum
 l.slice(0,urgAll?l.length:URG).forEach(c=>{const li=document.createElement("li"),b=document.createElement("button"),t=document.createElement("b"),s=document.createElement("small");b.type="button";b.className="rp";b.dataset.urg=c.dataset.k;
 t.textContent=c.querySelector(".rt").textContent;s.textContent=c.dataset.k.replace(/^[^/]*\\//,"").replace("#"," #")+" · "+S.modes[c.dataset.w];b.append(t,s);li.append(b);ul.append(li)})};
 document.addEventListener("click",e=>{if(e.target.closest("#urgm")){urgAll=true;urgents();const b=document.querySelectorAll("#urgl button")[URG];if(b)b.focus();return}
-const u=e.target.closest("[data-urg]");if(!u)return;const li=[...document.querySelectorAll("li[data-k]")].find(x=>x.dataset.k===u.dataset.urg);if(!li)return;
-// To the card itself: its tab, nothing filtered. The tab the person chose stays saved.
-if(fq)fq.value="";if(fpr)fpr.value="";if(frepo)frepo.value="";pin=li.dataset.k;putOff.delete(pin);sg="todo";md=li.dataset.w;pg="do";
+const u=e.target.closest("[data-urg]");if(!u)return;const li=[...document.querySelectorAll("li[data-k]")].find(x=>x.dataset.k===u.dataset.urg);if(li)openCard(li)});
+// To the card itself: its tab and sorting, nothing filtered. The tab the person chose stays saved.
+const openCard=li=>{
+if(fq)fq.value="";if(fpr)fpr.value="";if(frepo)frepo.value="";pin=li.dataset.k;putOff.delete(pin);sg=li.dataset.m;md=li.dataset.w;pg="do";
 document.querySelectorAll(".seg[data-seg]").forEach(x=>x.setAttribute("aria-pressed",String(x.dataset.seg===sg)));showPage();showMode();pick("");count();
 // In a long list the card may be past the ones shown: open the list as far as the card.
 const s=li.closest("section"),all=s.querySelectorAll("li[data-k]").length;for(let n=limit.get(s)||STEP;li.hidden&&n<all;){n+=STEP;limit.set(s,n);apply()}
-li.tabIndex=-1;li.focus({preventScroll:true});li.scrollIntoView({block:"center"})});
+li.tabIndex=-1;li.focus({preventScroll:true});li.scrollIntoView({block:"center"})};
+// The overview's list: every card on the page, from both tabs and every sorting. Its filters are its own.
+const oq=document.getElementById("oq"),ok=document.getElementById("ok"),opr=document.getElementById("opr"),orepo=document.getElementById("orepo");let ovLimit=STEP;
+const overview=()=>{document.querySelectorAll("[data-num]").forEach(b=>b.setAttribute("aria-pressed",String(!!ok&&ok.value===b.dataset.num)));
+const ul=document.getElementById("ovl");if(!ul)return;const q=oq.value.trim().toLowerCase();
+const l=[...document.querySelectorAll("li[data-k]")].filter(c=>(!ok.value||kindOf(c)===ok.value)&&(!opr.value||c.dataset.pr===opr.value)&&(!orepo.value||c.dataset.repo===orepo.value)&&(!q||c.dataset.s.includes(q))).sort((a,b)=>b.dataset.p-a.dataset.p);
+document.getElementById("ovn").textContent=l.length;document.getElementById("ovx").hidden=l.length>0;const m=document.getElementById("ovm");m.hidden=l.length<=ovLimit;m.textContent=S.more50.replace("\\u0001",String(l.length-ovLimit));
+ul.textContent="";l.slice(0,ovLimit).forEach(c=>{const li=document.createElement("li"),b=document.createElement("button"),t=document.createElement("b"),s=document.createElement("small"),k=kindOf(c),own=k==="other"&&c.querySelector(".rr .tag:not(.tu):not(.ty)");b.type="button";b.className="rp";b.dataset.ov=c.dataset.k;
+t.textContent=c.querySelector(".rt").textContent;s.textContent=[c.dataset.k.replace(/^[^/]*\\//,"").replace("#"," #"),own?own.textContent:S.groups[k],S.modes[c.dataset.w]].join(" · ");b.append(t,s);li.append(b);ul.append(li)})};
+[oq,ok,opr,orepo].forEach(x=>{if(x)x.addEventListener("input",()=>{ovLimit=STEP;overview()})});
+document.addEventListener("click",e=>{const n=e.target.closest("[data-num]");
+// A number shows just its cards: the other filters are cleared, so the list has as many as the number says. Again takes it off.
+if(n&&ok){const on=ok.value!==n.dataset.num;ok.value=on?n.dataset.num:"";oq.value=opr.value=orepo.value="";ovLimit=STEP;overview();if(on)document.getElementById("ovh").scrollIntoView({block:"start"});return}
+if(e.target.closest("#ovm")){const at=ovLimit;ovLimit+=STEP;overview();const b=document.querySelectorAll("#ovl button")[at];if(b)b.focus();return}
+const o=e.target.closest("[data-ov]");if(!o)return;const li=[...document.querySelectorAll("li[data-k]")].find(x=>x.dataset.k===o.dataset.ov);if(li)openCard(li)});
 const showPage=()=>{["do","all","repos"].forEach(p=>{const x=document.getElementById("pg-"+p);if(x)x.hidden=p!==pg});document.querySelectorAll("[data-page]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.page===pg)))};
 document.addEventListener("click",e=>{const b=e.target.closest("[data-page]");if(b){pg=b.dataset.page;showPage();return}
 const r=e.target.closest("[data-rp]");if(!r)return;
@@ -426,7 +456,7 @@ const count=()=>{const inMode='[data-w="'+md+'"]',inSeg='li[data-m="'+sg+'"]'+in
 // A kind with nothing in this tab is left out, unless it is the one chosen.
 c.hidden=!!f&&f!==ff&&n&&n.textContent==="0"});
 document.querySelectorAll(".seg[data-seg]").forEach(b=>{const n=b.querySelector("span");if(n)n.textContent=document.querySelectorAll('li[data-m="'+b.dataset.seg+'"]'+inMode).length});
-const r=document.getElementById("readyn");if(r)r.textContent=document.querySelectorAll('section.ready li[data-m="todo"]').length;tally();urgents();apply()};
+const r=document.getElementById("readyn");if(r)r.textContent=document.querySelectorAll('section.ready li[data-m="todo"]').length;tally();urgents();overview();apply()};
 document.addEventListener("click",e=>{const b=e.target.closest(".seg[data-seg]");if(!b)return;sg=b.dataset.seg;document.querySelectorAll(".seg[data-seg]").forEach(x=>x.setAttribute("aria-pressed",String(x===b)));count()});
 const pick=f=>{ff=f;document.querySelectorAll(".chip[data-ff]").forEach(x=>x.setAttribute("aria-pressed",String(x.dataset.ff===f)))};
 document.addEventListener("click",e=>{const c=e.target.closest(".chip[data-ff]");if(!c)return;pick(c.dataset.ff);count()});
@@ -520,7 +550,7 @@ if(nw){setInterval(news,60000);document.addEventListener("visibilitychange",()=>
 // Showing the changes redraws the page, but keeps the place: the card in view, cards put off, and the filters.
 nw.querySelector("button").onclick=()=>redraw()}
 const redraw=msg=>{const li=document.body.classList.contains("one")&&document.querySelector("li[data-k]:not([hidden])");
-try{sessionStorage.setItem("sente.keep",JSON.stringify({msg,pg,md,pin:li?li.dataset.k:"",put:[...putOff],sg,ff,q:fq?fq.value:"",pr:fpr?fpr.value:"",rp:frepo?frepo.value:""}))}catch(_){}location.reload()};
+try{sessionStorage.setItem("sente.keep",JSON.stringify({msg,pg,md,pin:li?li.dataset.k:"",put:[...putOff],sg,ff,q:fq?fq.value:"",pr:fpr?fpr.value:"",rp:frepo?frepo.value:"",ov:ok?[oq.value,ok.value,opr.value,orepo.value]:null}))}catch(_){}location.reload()};
 // Hide a repo or show it again. The server decides what is on the page, so it is drawn again, in the same place.
 document.addEventListener("click",async e=>{const b=e.target.closest("[data-hide],[data-show]");if(!b||b.disabled)return;b.disabled=true;const hidden=!!b.dataset.hide;let ok=false,why="";
 try{const r=await fetch("/api/repo",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({repo:b.dataset.hide||b.dataset.show,hidden})});ok=r.ok;why=whyOf(r,S.hideFailed)}catch(_){}
@@ -537,6 +567,7 @@ if(document.querySelector("li[data-busy]")||dlg.open){say(S.synced);news();retur
 redraw(d.done?S.synced:S.syncedPart)};
 try{const k=JSON.parse(sessionStorage.getItem("sente.keep")||"null");sessionStorage.removeItem("sente.keep");
 if(k){if(k.msg)say(k.msg);if(k.pg)pg=k.pg;if(k.md)md=k.md;pin=k.pin;k.put.forEach(x=>putOff.add(x));if(fq)fq.value=k.q;if(fpr)fpr.value=k.pr;if(frepo){frepo.value=k.rp;if(frepo.selectedIndex<0)frepo.value=""}
+if(ok&&k.ov){[oq.value,ok.value,opr.value,orepo.value]=k.ov;if(orepo.selectedIndex<0)orepo.value=""}
 sg=k.sg;document.querySelectorAll(".seg[data-seg]").forEach(x=>x.setAttribute("aria-pressed",String(x.dataset.seg===sg)));
 if([...document.querySelectorAll(".chip[data-ff]")].some(x=>x.dataset.ff===k.ff))pick(k.ff)}}catch(_){}
 showPage();showMode();showView();count()})();`;
