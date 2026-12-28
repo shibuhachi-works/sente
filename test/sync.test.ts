@@ -391,3 +391,54 @@ test("a closure's deletion and its count are saved together or not at all", asyn
   }
   assert.equal(shift(), 2);
 });
+
+/** One open PR (#7) whose merge state GitHub gives in turn from `states` (the last one repeats). Each page of open cards holds `perPage`. */
+function unsettledPr(states: string[], heads: string[] = ["abc"], perPage = 1) {
+  const t = setup();
+  t.db.exec("INSERT INTO cards (user_id, owner, repo, number, is_pr, title, url, created_at) VALUES (1, 'me', 'big', 7, 1, 't', 'u', 'x')");
+  let reads = 0, requests = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    requests++;
+    const u = new URL(String(input)), p = u.pathname;
+    if (p.endsWith("/access_tokens")) return Response.json({ token: "t" });
+    if (p === "/installation/repositories") return Response.json({ repositories: [{ name: "big", owner: { login: "me" } }] });
+    if (p === "/repos/me/big/pulls/7") {
+      const k = reads++;
+      return Response.json({ state: "open", head: { sha: heads[Math.min(k, heads.length - 1)] }, mergeable_state: states[Math.min(k, states.length - 1)] });
+    }
+    if (p.endsWith("/check-runs")) return Response.json({ total_count: 1, check_runs: [{ status: "completed", conclusion: "success" }] });
+    if (p.endsWith("/status")) return Response.json({ state: "pending", total_count: 0 });
+    if (/\/(reviews|comments)$/.test(p) || u.searchParams.get("state") === "closed") return Response.json([]);
+    const first = 7 + (Number(u.searchParams.get("page")) - 1) * 100;
+    return Response.json(Array.from({ length: perPage }, (_, i) => ({ number: first + i, title: "t", html_url: `https://github.com/me/big/pull/${first + i}`, created_at: "2026-01-01", labels: [], pull_request: {} })));
+  }) as typeof fetch;
+  const run = (budget: Budget) => syncUser(t.env, 1, budget, new Budget(40), 10, 0);
+  const saved = () => ({ ...(t.db.prepare("SELECT head_sha, merge_state, checks FROM pr_status").get() as object) });
+  return { ...t, run, saved, reads: () => reads, requests: () => requests };
+}
+
+test("a merge state still unknown in a sync is asked for again at the end of the run", async () => {
+  const t = unsettledPr(["unknown", "clean"]);
+  const budget = new Budget(45);
+  assert.equal((await t.run(budget)).done, true);
+  assert.deepEqual(t.saved(), { head_sha: "abc", merge_state: "clean", checks: "pass" });
+  assert.equal(t.reads(), 2);
+  assert.equal(45 - budget.left, t.requests(), "asking again counts against the budget");
+});
+
+test("a sync asks only once more, and not about a PR whose head moved on", async () => {
+  const still = unsettledPr(["unknown"]);
+  await still.run(new Budget(45));
+  assert.deepEqual([still.reads(), still.saved()], [2, { head_sha: "abc", merge_state: "unknown", checks: "pass" }]);
+  const moved = unsettledPr(["unknown", "clean"], ["abc", "def"]);
+  await moved.run(new Budget(45));
+  assert.deepEqual(moved.saved(), { head_sha: "abc", merge_state: "unknown", checks: "pass" });
+});
+
+test("a sync that uses up its budget does not ask again, and keeps what it read", async () => {
+  const t = unsettledPr(["unknown", "clean"], ["abc"], 100); // every page is full, so the cards take all that is left
+  const budget = new Budget(12); // token, repo list and the PR's five; the rest goes to pages of cards
+  assert.equal((await t.run(budget)).done, false);
+  assert.deepEqual([t.reads(), t.requests(), budget.left], [1, 12, 0]);
+  assert.deepEqual(t.saved(), { head_sha: "abc", merge_state: "unknown", checks: "pass" });
+});
