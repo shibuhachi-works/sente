@@ -3,7 +3,7 @@
 // rounded cards, large buttons, light and dark following the system unless the person chose one.
 
 import { markOf, type Mark, OURS } from "./labels.ts";
-import { DICT, type Dict, LANG_NAME, LANGS, type Lang } from "./i18n.ts";
+import { DICT, type Dict, type ErrorCode, LANGS, type Lang } from "./i18n.ts";
 import { estimate, facts, type Group, type Mode, modeOf, type PrRow } from "./prlist.ts";
 import { safeUrl } from "./hosts.ts";
 import { reasons, type Score, scoreOf } from "./score.ts";
@@ -56,7 +56,7 @@ li:first-child{border-top:0}
 .b-merge{background:var(--org);color:#fff;min-width:96px}.b-hold{background:var(--cream);color:var(--creamink)}.b-wait{background:var(--grey);color:var(--greyink)}
 .empty{color:var(--mut);margin:6px 0 0}
 .foot{margin-top:28px;font-size:13px;color:var(--mut)}
-.toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);max-width:calc(100% - 24px);padding:12px 18px;border-radius:14px;background:var(--navy);color:#fff;font-weight:700;box-shadow:0 6px 24px rgba(0,0,0,.25)}
+.toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);width:max-content;max-width:min(560px,calc(100% - 24px));padding:12px 18px;border-radius:14px;background:var(--navy);color:#fff;font-weight:700;box-shadow:0 6px 24px rgba(0,0,0,.25)}
 .toast.bad{background:var(--red)}.toast:empty{display:none}
 dialog{border:0;border-radius:22px;padding:22px;background:var(--card);color:var(--ink);max-width:min(420px,calc(100% - 32px));box-shadow:0 12px 40px rgba(0,0,0,.3)}
 dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weight:700}dialog small{color:var(--mut)}
@@ -111,7 +111,7 @@ li[data-m=hold] .b-hold,li[data-m=wait] .b-wait,li[data-m=todo] .b-todo{display:
 .tag.tu,.tag.ty{color:#fff;padding:1px 8px;border-radius:8px}.tag.tu{background:var(--org)}.tag.ty{background:var(--navy)}
 .more{width:100%;min-height:48px;margin-top:8px;border:2px solid var(--line);border-radius:14px;background:transparent;font-weight:900}.more[hidden]{display:none}
 .b-done{background:var(--sky);color:var(--skyink)}.b-skip{background:var(--grey);color:var(--greyink)}
-.toast button{margin-inline-start:12px;border:0;background:transparent;color:inherit;font-weight:900;text-decoration:underline;min-height:32px}
+.toast button,.toast a{margin-inline-start:12px;border:0;background:transparent;color:inherit;font-weight:900;text-decoration:underline;min-height:32px}.toast a{white-space:nowrap}
 .view{margin-top:14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}.view .segs{margin:0}.view #left{color:var(--mut);font-weight:700}
 .why{display:none}.one .why{display:flex;flex-wrap:wrap;gap:6px;grid-column:1/-1}.why span{background:var(--sky);color:var(--skyink);padding:2px 10px;border-radius:8px;font-size:13px;font-weight:700}
 .one li[data-k]{grid-template-columns:minmax(0,1fr);gap:8px;border-top:0}.one .rt{font-size:clamp(20px,3.4vw,25px);line-height:1.4}
@@ -125,12 +125,12 @@ li[data-m=hold] .b-hold,li[data-m=wait] .b-wait,li[data-m=todo] .b-todo{display:
 
 /** Strings the script needs, as a JSON block (not executed, so the page keeps script-src 'self'). */
 function scriptStrings(t: Dict): string {
-  const s = { show: t.showChanges, hide: t.hideChanges, showBody: t.showBody, hideBody: t.hideBody, noBody: t.noBody, bodyCut: t.bodyCut, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), askDone: t.confirmClose("\u0000"), askSkip: t.confirmSkip("\u0000"), closeDone: t.closeDone, closeSkip: t.closeSkip, closedDone: t.closedDone, closedSkip: t.closedSkip, closeNote: t.confirmCloseNote, merged: t.doneMerge, hide1: t.hide, hideName: t.hideName("\u0001"), didHide: t.didHide, didShow: t.didShow, hideFailed: t.hideFailed, modes: { judge: t.modeJudge, work: t.modeWork }, gone: t.gone, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed, left: t.left("\u0001"), movedWork: t.movedWork, movedJudge: t.movedJudge, groups: { ready: t.groupReady, fix: t.groupFix, waiting: t.groupWaiting, other: t.others, hold: t.hold, wait: t.wait }, syncNow: t.syncNow, syncing: t.syncing, synced: t.synced, syncedPart: t.syncedPart, syncSoon: t.syncSoon, syncFailed: t.syncFailed, more50: t.showMore("\u0001"), askAi: t.askAi, askHead: t.askHead, askNote: t.askNote, askPr: t.askPr, askIssue: t.askIssue, copied: t.copied, copyFailed: t.copyFailed, noMatch: t.noMatch, allDone: t.allDone };
+  const s = { show: t.showChanges, hide: t.hideChanges, showBody: t.showBody, hideBody: t.hideBody, noBody: t.noBody, bodyCut: t.bodyCut, loading: t.loading, noPatch: t.noPatch, cut: t.patchCut, more: t.moreFiles("\u0001", "\u0002"), moreU: t.moreFilesUnknown("\u0001"), from: t.renamedFrom, cancel: t.cancel, merge: t.merge, note: t.confirmMergeNote, ask: t.confirmMerge("\u0000"), askDone: t.confirmClose("\u0000"), askSkip: t.confirmSkip("\u0000"), closeDone: t.closeDone, closeSkip: t.closeSkip, closedDone: t.closedDone, closedSkip: t.closedSkip, closeNote: t.confirmCloseNote, merged: t.doneMerge, errors: t.errors, openGh: t.openOnGitHub, fileStatus: t.fileStatus, hide1: t.hide, hideName: t.hideName("\u0001"), didHide: t.didHide, didShow: t.didShow, hideFailed: t.hideFailed, modes: { judge: t.modeJudge, work: t.modeWork }, gone: t.gone, hold: t.doneHold, wait: t.doneWait, todo: t.doneTodo, undo: t.undo, failed: t.failed, left: t.left("\u0001"), movedWork: t.movedWork, movedJudge: t.movedJudge, groups: { ready: t.groupReady, fix: t.groupFix, waiting: t.groupWaiting, other: t.others, hold: t.hold, wait: t.wait }, syncNow: t.syncNow, syncing: t.syncing, synced: t.synced, syncedPart: t.syncedPart, syncSoon: t.syncSoon, syncFailed: t.syncFailed, more50: t.showMore("\u0001"), askAi: t.askAi, askHead: t.askHead, askNote: t.askNote, askPr: t.askPr, askIssue: t.askIssue, copied: t.copied, copyFailed: t.copyFailed, noMatch: t.noMatch, allDone: t.allDone };
   return JSON.stringify(s).replace(/</g, "\\u003c");
 }
 
 function langLinks(lang: Lang): string {
-  return LANGS.filter((l) => l !== lang).map((l) => `<a href="/lang?to=${l}" lang="${l}">${esc(LANG_NAME[l])}</a>`).join("");
+  return LANGS.filter((l) => l !== lang).map((l) => `<a href="/lang?to=${l}" lang="${l}">${esc(DICT[l].langName)}</a>`).join("");
 }
 
 /** Links that leave sente open in a new tab, without telling the new page where it came from. */
@@ -143,8 +143,8 @@ function accountMenu(lang: Lang, login: string, uid: number, theme: Theme): stri
   const pic = Number.isSafeInteger(uid) && uid > 0 ? `https://avatars.githubusercontent.com/u/${uid}?s=80` : "";
   const img = pic ? `<img src="${pic}" alt="" width="36" height="36">` : `<span class="ph">${esc(login.slice(0, 1).toUpperCase())}</span>`;
   const langs = LANGS.map((l) => l === lang
-    ? `<span class="cur" lang="${l}" aria-current="true">${esc(LANG_NAME[l])}</span>`
-    : `<a href="/lang?to=${l}" lang="${l}">${esc(LANG_NAME[l])}</a>`).join("");
+    ? `<span class="cur" lang="${l}" aria-current="true">${esc(DICT[l].langName)}</span>`
+    : `<a href="/lang?to=${l}" lang="${l}">${esc(DICT[l].langName)}</a>`).join("");
   // Plain links too: the script changes the colours in place, and without it the page is loaded again.
   const themes = THEMES.map((x) => `<a href="/theme?to=${x}" data-theme-to="${x}"${x === theme ? ' aria-current="true"' : ""}>${THEME_ICON[x]}${esc(t.themes[x])}</a>`).join("");
   return `<details class="acct"><summary aria-label="${esc(t.account)}">${img}<span class="who">${esc(login)}</span></summary>` +
@@ -177,6 +177,12 @@ export function landing(lang: Lang): string {
 export function signInAgain(lang: Lang): string {
   const t = DICT[lang];
   return `<div class="land"><h1>sente</h1><p>${esc(t.signInAgain)}</p><a class="cta" href="/auth/login">${esc(t.signInAgainLink)}</a></div>`;
+}
+
+/** A whole page for something that could not be done, with the way on: back to the cards, or signing in again. */
+export function errorPage(lang: Lang, code: ErrorCode, signIn = false): string {
+  const t = DICT[lang];
+  return `<div class="land"><h1>sente</h1><p>${esc(t.errors[code])}</p><a class="cta" href="${signIn ? "/auth/login" : "/"}">${esc(signIn ? t.tryAgain : t.backHome)}</a></div>`;
 }
 
 // All three are drawn; the one matching the card's own sorting is hidden by CSS, so a card can move between them.
@@ -347,8 +353,11 @@ export function homeBody(lang: Lang, all0: HomeData): string {
 // While one card is being updated, all of its buttons stay disabled, so two sorts never race. A merge asks first
 // in a dialog on the page; results show in a short notice at the bottom.
 export const APP_JS = `(()=>{const S=JSON.parse(document.getElementById("strings").textContent);const toast=document.getElementById("toast");let tt;
-const say=(m,bad,undo)=>{toast.textContent=m;toast.classList.toggle("bad",!!bad);if(undo){const u=document.createElement("button");u.type="button";u.textContent=S.undo;u.onclick=()=>{toast.textContent="";undo()};toast.append(u)}
-clearTimeout(tt);tt=setTimeout(()=>{toast.textContent=""},bad?6000:undo?8000:3000)};
+// Why a request was refused, in the page's language. A reason this page does not know (an answer from elsewhere) gets the general words.
+const whyOf=(r,other)=>{const c=r&&r.headers.get("x-sente-error");return c&&Object.hasOwn(S.errors,c)?S.errors[c]:other||S.failed};
+const say=(m,bad,undo,href)=>{toast.textContent=m;toast.classList.toggle("bad",!!bad);if(undo){const u=document.createElement("button");u.type="button";u.textContent=S.undo;u.onclick=()=>{toast.textContent="";undo()};toast.append(u)}
+if(href){const a=document.createElement("a");a.href=href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=S.openGh;toast.append(a)}
+clearTimeout(tt);tt=setTimeout(()=>{toast.textContent=""},href?15000:bad?8000:undo?8000:3000)};
 const dlg=document.getElementById("cf");
 // q: the question with the item's name in it; yes: the confirm button's words; note: the small print under it.
 const ask=(q,yes,note)=>new Promise(res=>{document.getElementById("cfq").textContent=q;document.getElementById("cfy").textContent=yes;document.getElementById("cfnote").textContent=note;
@@ -459,7 +468,7 @@ if(!box.hidden){box.hidden=true;b.textContent=show;b.setAttribute("aria-expanded
 box.hidden=false;b.textContent=hide;b.setAttribute("aria-expanded","true");if(got.has(li))return;
 box.textContent="";box.append(el("p","nt",S.loading));
 let d=null,why="";try{const r=await fetch(url,{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k})});
-if(r.status===410){dropCard(li);return}if(r.ok)d=await r.json();else why=await r.text()}catch(_){}
+if(r.status===410){dropCard(li);return}if(r.ok)d=await r.json();else why=whyOf(r)}catch(_){}
 box.textContent="";if(!d){box.append(el("p","nt",why||S.failed));return}
 got.add(li);fill(box,d)})};
 // Other people wrote the description: it goes in as text only, never as HTML.
@@ -467,14 +476,14 @@ panel("button[data-body]",".body","/api/body",S.showBody,S.hideBody,(box,d)=>{
 if(!d.text){box.append(el("p","nt",S.noBody));return}
 box.append(el("div","tx",d.text));if(d.cut)box.append(el("p","nt",S.bodyCut))});
 panel("button[data-diff]",".diff","/api/files",S.show,S.hide,(box,d)=>{
-for(const f of d.files){const df=el("div","df");const h=el("div","dh");h.append(el("span","",f.from?f.from+" → "+f.name:f.name),el("span","st",f.status),el("span","a","+"+f.add),el("span","d","-"+f.del));df.append(h);
+for(const f of d.files){const df=el("div","df");const h=el("div","dh");h.append(el("span","",f.from?f.from+" → "+f.name:f.name),el("span","st",Object.hasOwn(S.fileStatus,f.status)?S.fileStatus[f.status]:f.status),el("span","a","+"+f.add),el("span","d","-"+f.del));df.append(h);
 if(f.patch==null){df.append(el("p","nt",S.noPatch))}else{const pre=el("pre");for(const line of f.patch.split("\\n")){const c=line[0];pre.append(el("span",c==="+"?"ad":c==="-"?"dl":c==="@"?"hk":"",line||" "))}df.append(pre);if(f.cut)df.append(el("p","nt",S.cut))}
 box.append(df)}
 if(d.more)box.append(el("p","nt",d.total==null?S.moreU.replace("\\u0001",String(d.files.length)):S.more.replace("\\u0001",String(d.files.length)).replace("\\u0002",String(d.total))))});
 const lock=(li,on)=>{li.querySelectorAll("button[data-m],button[data-to]").forEach(x=>x.disabled=on);if(on)li.dataset.busy="1";else delete li.dataset.busy};
 // To the other tab, and back with Undo.
 document.addEventListener("click",async e=>{const b=e.target.closest("button[data-to]");if(!b)return;const li=b.closest("li");if(li.dataset.busy)return;
-const move=async to=>{let ok=false,why="",no=false;lock(li,true);try{const r=await fetch("/api/mode",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,to})});ok=r.ok;no=r.status===410;if(!ok)why=await r.text()}catch(_){}
+const move=async to=>{let ok=false,why="",no=false;lock(li,true);try{const r=await fetch("/api/mode",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,to})});ok=r.ok;no=r.status===410;if(!ok)why=whyOf(r)}catch(_){}
 acts++;lock(li,false);if(no)dropCard(li);else if(ok)li.dataset.w=to;else say(why||S.failed,true);return ok};
 const to=b.dataset.to,from=li.dataset.w;if(!(await move(to)))return;count();toCard();
 say(to==="work"?S.movedWork:S.movedJudge,false,async()=>{if(li.dataset.busy||!(await move(from)))return;pin=li.dataset.k;putOff.delete(pin);count();toCard()})});
@@ -482,14 +491,15 @@ document.addEventListener("click",async e=>{const b=e.target.closest("button[dat
 if(li.dataset.busy)return;const m=b.dataset.m;
 if(m==="merge"&&!(await ask(S.ask.replace("\\u0000",b.dataset.t),S.merge,S.note)))return;
 if(m==="close"&&!(await ask((b.dataset.r==="completed"?S.askDone:S.askSkip).replace("\\u0000",b.dataset.t),b.dataset.r==="completed"?S.closeDone:S.closeSkip,S.closeNote)))return;
-const send=async mk=>{let ok=false,why="",week,no=false;try{const r=mk==="merge"
+const send=async mk=>{let ok=false,why="",week,no=false,gh=false;try{const r=mk==="merge"
 ?await fetch("/api/merge",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,sha:b.dataset.sha})})
 :mk==="close"?await fetch("/api/close",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,reason:b.dataset.r})})
 :await fetch("/api/mark",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({key:li.dataset.k,mark:mk})});
-ok=r.ok;no=r.status===410;if(!ok)why=await r.text();else week=(await r.json()).week;}catch(_){}acts++;return[ok,why,week,no]};
-lock(li,true);const prev=li.dataset.m;const[ok,why,week,no]=await send(m);lock(li,false);
+ok=r.ok;no=r.status===410;if(!ok){why=whyOf(r);gh=["guarded","not_clean","not_merged"].includes(r.headers.get("x-sente-error"))}else week=(await r.json()).week;}catch(_){}acts++;return[ok,why,week,no,gh]};
+lock(li,true);const prev=li.dataset.m;const[ok,why,week,no,gh]=await send(m);lock(li,false);
 if(no){dropCard(li);return}
-if(!ok){say(why||S.failed,true);return}
+// Where only GitHub can go on, the way there comes with the reason.
+if(!ok){say(why||S.failed,true,null,gh&&li.querySelector(".rt").href);return}
 if(m==="merge"||m==="close"){li.remove();const nw7=document.getElementById("n-week");if(nw7&&week!=null)nw7.textContent=week;count();toCard();say(m==="merge"?S.merged:b.dataset.r==="completed"?S.closedDone:S.closedSkip);return}
 li.dataset.m=m;count();toCard();
 // A sorting can be taken back once, right after: the same request with the card's earlier sorting.
@@ -512,16 +522,16 @@ nw.querySelector("button").onclick=()=>redraw()}
 const redraw=msg=>{const li=document.body.classList.contains("one")&&document.querySelector("li[data-k]:not([hidden])");
 try{sessionStorage.setItem("sente.keep",JSON.stringify({msg,pg,md,pin:li?li.dataset.k:"",put:[...putOff],sg,ff,q:fq?fq.value:"",pr:fpr?fpr.value:"",rp:frepo?frepo.value:""}))}catch(_){}location.reload()};
 // Hide a repo or show it again. The server decides what is on the page, so it is drawn again, in the same place.
-document.addEventListener("click",async e=>{const b=e.target.closest("[data-hide],[data-show]");if(!b||b.disabled)return;b.disabled=true;const hidden=!!b.dataset.hide;let ok=false;
-try{ok=(await fetch("/api/repo",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({repo:b.dataset.hide||b.dataset.show,hidden})})).ok}catch(_){}
-if(!ok){b.disabled=false;say(S.hideFailed,true);return}
+document.addEventListener("click",async e=>{const b=e.target.closest("[data-hide],[data-show]");if(!b||b.disabled)return;b.disabled=true;const hidden=!!b.dataset.hide;let ok=false,why="";
+try{const r=await fetch("/api/repo",{method:"POST",headers:{"content-type":"application/json","x-sente":"1"},body:JSON.stringify({repo:b.dataset.hide||b.dataset.show,hidden})});ok=r.ok;why=whyOf(r,S.hideFailed)}catch(_){}
+if(!ok){b.disabled=false;say(why||S.hideFailed,true);return}
 // A card's button still at work is waited for: its answer would be lost with the page.
 while(document.querySelector("li[data-busy]"))await new Promise(r=>setTimeout(r,200));
 redraw(hidden?S.didHide:S.didShow)});
 const sy=document.getElementById("sync");if(sy)sy.onclick=async()=>{sy.disabled=true;sy.textContent=S.syncing;let r=null,d={};
 try{r=await fetch("/api/refresh",{method:"POST",headers:{"x-sente":"1"}});if(r.ok)d=await r.json()}catch(_){}
 sy.disabled=false;sy.textContent=S.syncNow;
-if(!r||!r.ok){say(r&&r.status===429?S.syncSoon:r&&r.status===401?await r.text():S.syncFailed,true);return}
+if(!r||!r.ok){say(r&&r.status===429?S.syncSoon:whyOf(r,S.syncFailed),true);return}
 // Not while a card's button is still at work: its answer would be lost with the page.
 if(document.querySelector("li[data-busy]")||dlg.open){say(S.synced);news();return}
 redraw(d.done?S.synced:S.syncedPart)};

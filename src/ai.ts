@@ -4,7 +4,7 @@
 
 import type { Session } from "./lib/crypto.ts";
 import { isAllowed, wordList } from "./lib/allow.ts";
-import { DICT, type Lang } from "./lib/i18n.ts";
+import { DICT, type ErrorCode, type Lang } from "./lib/i18n.ts";
 import { allCards, getCard, listArgs, listCards, PROTOCOLS, TOOLS } from "./lib/mcp.ts";
 import { ACCESS_SECONDS, authServer, backTo, challengeOk, clientName, CODE_SECONDS, formToken, hashToken, MAX_REDIRECTS, newToken, pkceOk, protectedResource, redirectOk, REFRESH_DAYS, resourceOf, sameString, SCOPE } from "./lib/oauth.ts";
 import { esc, type CardRow } from "./lib/page.ts";
@@ -16,6 +16,8 @@ export type AiDeps = {
   lang: Lang;
   /** A page in sente's layout. formAction: where its form may also send the browser, beside sente itself. */
   page: (body: string, formAction?: string) => Response;
+  /** A page that says why something could not be done, with a way back or to sign in. */
+  error: (code: ErrorCode, status: number, signIn?: boolean) => Response;
   needsSignIn: (uid: number) => Promise<boolean>;
   prRows: (uid: number) => Promise<PrRow[]>;
   cardsOf: (uid: number) => Promise<CardRow[]>;
@@ -81,12 +83,12 @@ type Ask = { client: Client; redirect: string; challenge: string; state: string;
 
 /** Checks the request in two steps. Until the app and its redirect address are known, a problem is shown on sente's
  *  own page (never sent anywhere). After that, it goes back to the app as an OAuth error. */
-async function readAsk(env: AiEnv, q: URLSearchParams, origin: string): Promise<Ask | Response | { back: string }> {
+async function readAsk(env: AiEnv, d: AiDeps, q: URLSearchParams, origin: string): Promise<Ask | Response | { back: string }> {
   const t = (k: string) => q.get(k) ?? "";
   const client = await clientOf(env, t("client_id"));
-  if (!client) return new Response("Unknown app. Connect it again from your AI.", { status: 400 });
+  if (!client) return d.error("unknown_app", 400);
   const redirect = t("redirect_uri") || (client.uris.length === 1 ? client.uris[0] : "");
-  if (!client.uris.includes(redirect)) return new Response("This address was not registered by the app.", { status: 400 });
+  if (!client.uris.includes(redirect)) return d.error("bad_address", 400);
   // The state goes back exactly as it came; one too long to carry is refused rather than cut.
   const state = t("state");
   const fail = (error: string, description: string) => ({ back: backTo(redirect, { error, error_description: description, state: state.length > STATE_MAX ? "" : state, iss: origin }) });
@@ -102,18 +104,18 @@ async function readAsk(env: AiEnv, q: URLSearchParams, origin: string): Promise<
 
 async function authorize(req: Request, env: AiEnv, url: URL, d: AiDeps): Promise<Response> {
   const q = req.method === "POST" ? new URLSearchParams(await req.text()) : url.searchParams;
-  const ask = await readAsk(env, q, url.origin);
+  const ask = await readAsk(env, d, q, url.origin);
   if (ask instanceof Response) return ask;
   if ("back" in ask) return Response.redirect(ask.back, 302);
   const s = d.session;
   // Not signed in, or the repo check has run out: sign in with GitHub, then come back here.
   if (!s || (await d.needsSignIn(s.uid))) {
-    if (req.method === "POST") return new Response("sign in first", { status: 401 });
+    if (req.method === "POST") return d.error("sign_in", 401, true);
     return new Response(null, { status: 302, headers: { location: `/auth/login?next=${encodeURIComponent(url.pathname + url.search)}` } });
   }
   const formKey = await formToken(env.SESSION_SECRET, s.uid, ask.client.id, ask.redirect, ask.challenge, ask.state, ask.resource);
   if (req.method === "GET") return consentPage(d, ask, formKey);
-  if (!sameString(q.get("form") ?? "", formKey)) return new Response("This page has expired. Start again from your AI.", { status: 400 });
+  if (!sameString(q.get("form") ?? "", formKey)) return d.error("expired_ai", 400);
   if (q.get("answer") !== "allow") return Response.redirect(backTo(ask.redirect, { error: "access_denied", state: ask.state, iss: url.origin }), 302);
   const code = newToken("sente_code_");
   await env.DB.prepare(`INSERT INTO oauth_codes (hash, client_id, user_id, redirect_uri, challenge, expires_at) VALUES (?, ?, ?, ?, ?, datetime('now', '+${CODE_SECONDS} seconds'))`)
@@ -281,9 +283,9 @@ async function connections(env: AiEnv, d: AiDeps, origin: string): Promise<Respo
 
 async function endConnection(req: Request, env: AiEnv, d: AiDeps): Promise<Response> {
   const s = d.session;
-  if (!s) return new Response("sign in first", { status: 401 });
+  if (!s) return d.error("sign_in", 401, true);
   const f = new URLSearchParams(await req.text());
-  if (!sameString(f.get("form") ?? "", await formToken(env.SESSION_SECRET, s.uid, "end"))) return new Response("This page has expired. Open it again.", { status: 400 });
+  if (!sameString(f.get("form") ?? "", await formToken(env.SESSION_SECRET, s.uid, "end"))) return d.error("expired", 400);
   await env.DB.prepare("DELETE FROM ai_grants WHERE id = ? AND user_id = ?").bind(f.get("id") ?? "", s.uid).run();
   // Used-up refresh tokens of a connection that is gone are cleared by the hourly sweep.
   return new Response(null, { status: 303, headers: { location: "/connections" } });
