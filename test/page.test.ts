@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DICT, pickLang } from "../src/lib/i18n.ts";
 import { facts, groupRows, modeOf, type PrRow } from "../src/lib/prlist.ts";
-import { homeBody, landing, layout } from "../src/lib/page.ts";
+import { APP_JS, homeBody, landing, layout } from "../src/lib/page.ts";
 
 const row = (o: Partial<PrRow>): PrRow => ({
   host: "github", owner: "o", repo: "r", number: 1, title: "t", url: "https://github.com/o/r/pull/1", labels: "[]", created_at: "2026-01-01",
@@ -174,4 +174,18 @@ test("homeBody: two tabs split the cards, counting only the ones not sorted yet"
   assert.ok(out.includes('data-mode="judge" aria-pressed="true">確認・判断 <span>1</span>'));
   assert.ok(out.includes('data-mode="work" aria-pressed="false">作業 <span>2</span>'));
   assert.ok(!homeBody("ja", { login: "me", uid: 1, groups: groupRows([]), cards: [] }).includes("data-mode="));
+});
+
+test("the page's script is valid JavaScript", () => {
+  // It is a string in the source, so the type check does not read it.
+  assert.doesNotThrow(() => new Function(APP_JS));
+});
+
+test("homeBody: every number on the overview is a filter the list knows", () => {
+  const out = homeBody("en", { login: "me", uid: 1, groups: groupRows([row({})]), cards: [] });
+  const nums = [...out.matchAll(/data-num="(\w+)"/g)].map((m) => m[1]);
+  const states = [...(out.match(/<select id="ok"[\s\S]*?<\/select>/)?.[0] ?? "").matchAll(/value="(\w+)"/g)].map((m) => m[1]);
+  assert.deepEqual(nums, ["ready", "fix", "waiting", "other", "hold", "wait"]);
+  assert.deepEqual(states, nums);
+  assert.doesNotMatch(homeBody("en", { login: "me", uid: 1, groups: groupRows([]), cards: [], week: 3 }), /id="ovl"/, "no cards, no list");
 });
