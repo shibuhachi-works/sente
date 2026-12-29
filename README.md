@@ -40,6 +40,8 @@ Optional: `URGENT_LABELS`, the label names (commas or spaces between them) that 
 
 Optional: `ALLOWED_LOGINS`, a list of GitHub logins (commas or spaces between them) allowed to sign in. Leave it unset to let anyone in; set it to keep your instance to yourself or a few testers.
 
+Optional: `GITHUB_APP_SLUG`, the name of your GitHub App as it appears in its address (`github.com/apps/<name>`). Someone who signs in before installing the App, or whose installation has no repo they can see, then gets a link to the page on GitHub that installs it and picks the repos. Leave it unset and the page explains the step without a link.
+
 Screenshots: a pull request that touches the page gets before / after pictures in its description, taken by `.github/workflows/screenshots.yml` on the made-up cards of preview mode (`scripts/shots.sh`, no secrets, no real data). The pictures live on the `pr-images` branch, which is never merged into `main`.
 
 ### Languages

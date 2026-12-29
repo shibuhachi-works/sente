@@ -12,7 +12,7 @@ import { LABELS, labelChanges, markOf, MODE_LABELS, type Mark } from "./lib/labe
 import { groupOf, groupRows, type Mode, modeOf, type PrRow } from "./lib/prlist.ts";
 import { type ErrorCode, isLang, pickLang, type Lang } from "./lib/i18n.ts";
 import { refuse } from "./lib/refuse.ts";
-import { APP_JS, type CardRow, errorPage, homeBody, landing, layout, previewNote, signInAgain, isTheme, type Theme } from "./lib/page.ts";
+import { APP_JS, type CardRow, errorPage, homeBody, landing, layout, previewNote, signInAgain, type Start, isTheme, type Theme } from "./lib/page.ts";
 import { aiRoute, sweepAi } from "./ai.ts";
 import { SAMPLE_LOGIN, SAMPLE_UID, sampleAction, sampleBody, sampleFiles, seedSamples } from "./lib/preview.ts";
 
@@ -32,6 +32,8 @@ export interface Env {
   URGENT_LABELS?: string;
   /** Optional. GitHub logins allowed to use this sente (commas or spaces between them). Unset: anyone. */
   ALLOWED_LOGINS?: string;
+  /** Optional. The GitHub App's name in its address (github.com/apps/<name>), for the link that installs it. Unset: no link. */
+  GITHUB_APP_SLUG?: string;
   /** Set to "1" only in the `previews` block: made-up cards, no sign-in, nothing sent to GitHub (lib/preview.ts). */
   PREVIEW?: string;
 }
@@ -141,6 +143,23 @@ const weekOf = (env: Env, uid: number) => env.DB.prepare(
   "SELECT COUNT(*) AS n FROM (SELECT DISTINCT host, owner, repo, number FROM history WHERE user_id = ? AND at >= datetime('now', '-7 days') AND action IN ('merge', 'done', 'skip'))",
 ).bind(uid);
 
+/** Why a person has no cards yet, or null when their repos have been read and there is simply nothing open. */
+async function startOf(env: Env, uid: number): Promise<Start | null> {
+  const r = await env.DB.prepare(
+    "SELECT (SELECT COUNT(*) FROM installations WHERE user_id = ?) AS insts, COUNT(*) AS repos, COUNT(r.synced_at) AS synced FROM repos r " +
+    "JOIN installations i ON i.user_id = r.user_id AND i.installation_id = r.installation_id " +
+    `WHERE r.user_id = ? AND ${FRESH}`,
+  ).bind(uid, uid).first<{ insts: number; repos: number; synced: number }>();
+  if (!r || r.synced) return null;
+  return !r.insts ? "install" : !r.repos ? "repos" : "loading";
+}
+
+/** The page on GitHub where the App is installed and its repos are chosen, or null when its name is not set. */
+const installUrl = (env: Env): string | null => {
+  const slug = (env.GITHUB_APP_SLUG ?? "").trim();
+  return /^[A-Za-z0-9-]+$/.test(slug) ? `https://github.com/apps/${slug}/installations/new` : null;
+};
+
 async function home(env: Env, s: Session | null, lang: Lang, theme: Theme): Promise<Response> {
   if (!s) return html(lang, landing(lang), theme);
   if (await needsSignIn(env, s.uid)) return html(lang, signInAgain(lang), theme);
@@ -152,8 +171,11 @@ async function home(env: Env, s: Session | null, lang: Lang, theme: Theme): Prom
   const groups = groupRows(await prRows(env, s.uid));
   const cards = (await cardsOf(env, s.uid)).filter((c) => !c.is_pr);
   const isPreview = env.PREVIEW === "1";
+  // Asked only when there is no card at all: a webhook can bring a card before the first sync, and it is then shown.
+  const empty = !cards.length && !Object.values(groups).some((g) => g.length);
+  const start = empty && !isPreview ? await startOf(env, s.uid) : null;
   // uid 0: the made-up user has no picture on GitHub, so the page shows a letter instead.
-  const body = homeBody(lang, { login: s.login, uid: isPreview ? 0 : s.uid, groups, cards, hidden: await hiddenRepos(env, s.uid), rev, week, theme, urgent: wordList(env.URGENT_LABELS) });
+  const body = homeBody(lang, { login: s.login, uid: isPreview ? 0 : s.uid, groups, cards, hidden: await hiddenRepos(env, s.uid), rev, week, theme, urgent: wordList(env.URGENT_LABELS), start, installUrl: installUrl(env) });
   return html(lang, (isPreview ? previewNote(lang) : "") + body, theme);
 }
 

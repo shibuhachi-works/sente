@@ -31,4 +31,5 @@
   //   GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, SESSION_SECRET
   // Optional: URGENT_LABELS (label names that mark a card as urgent)
   // Optional: ALLOWED_LOGINS (GitHub logins allowed to sign in; unset means anyone)
+  // Optional: GITHUB_APP_SLUG (the App's name in github.com/apps/<name>, for the link that installs it)
 }

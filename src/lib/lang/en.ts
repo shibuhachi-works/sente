@@ -31,6 +31,18 @@ export const en = {
   others: "Issues and decisions",
   noPrs: "No open pull requests.",
   noCards: "Nothing else to sort.",
+  /** In place of the cards, for someone who has none yet. */
+  start: {
+    installTitle: "Choose the repositories to show",
+    installNote: "sente shows the pull requests and issues of the repositories where its GitHub App is installed. Install it on your account or organization and pick the repositories.",
+    installLink: "Install the App on GitHub",
+    reposTitle: "No repository to show yet",
+    reposNote: "The GitHub App is installed, but it has no repository that you can see. Pick the repositories in the App's settings on GitHub.",
+    reposLink: "Choose repositories on GitHub",
+    then: "When that is done, come back here and sign in again. Your cards show up a few minutes later.",
+    loadingTitle: "Loading",
+    loadingNote: "sente is reading your repositories from GitHub. It takes a few minutes. Reload this page after a while to see your cards.",
+  },
   merge: "Merge",
   showChanges: "Changes",
   hideChanges: "Hide changes",

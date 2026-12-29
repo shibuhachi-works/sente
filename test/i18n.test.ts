@@ -41,7 +41,8 @@ test("no words on a page are written outside the dictionaries", () => {
     const home = homeBody("ja", { login: "3", uid: 0, urgent: ["7"], week: 1, rev: 1, hidden: ["0/8"], cards: [card, ...["decision", "human"].map((kind, i) => ({ ...card, number: 6 + i, kind }))],
       groups: groupRows([pr(1), pr(2, { checks: "fail", merge_state: "dirty" }), pr(3, { checks: "pending", review: "pending" }), pr(4, { merge_state: "behind", review: "findings" }), pr(5, { merge_state: "blocked", checks: "none", review: "none" }), pr(6, { head_sha: null })]) });
     const empty = homeBody("ja", { login: "3", uid: 0, cards: [], groups: groupRows([]) });
-    for (const page of [home, empty, landing("ja"), signInAgain("ja"), errorPage("ja", "expired"), layout("ja", "", "https://example.com")]) {
+    const starts = (["install", "repos", "loading"] as const).map((start) => homeBody("ja", { login: "3", uid: 0, cards: [], groups: groupRows([]), start, installUrl: "https://github.com/apps/0/installations/new" }));
+    for (const page of [home, empty, ...starts, landing("ja"), signInAgain("ja"), errorPage("ja", "expired"), layout("ja", "", "https://example.com")]) {
       const seen = page.replace(/<(script|style)\b[\s\S]*?<\/\1>/g, "");
       const attrs = [...seen.matchAll(/\s(?:aria-label|placeholder|title|alt)="([^"]*)"/g)].map((m) => m[1]);
       const left = [...seen.replace(/<title>sente<\/title>|<h1>sente<\/h1>|\(AGPL-3\.0\)/g, "").split(/<[^>]*>/), ...attrs].join("\n").replace(/⟦[^⟧]*⟧/g, "");
