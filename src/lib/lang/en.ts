@@ -159,6 +159,7 @@ export const en = {
     no_read: "GitHub did not confirm that you can read this repository.",
     changed: "This pull request has changed since you opened the page. Reload the page and look again.",
     not_clean: "GitHub says this cannot be merged right now. Check for conflicts or missing checks on GitHub.",
+    still_checking: "GitHub is still working this out. Wait a moment and press again.",
     guarded: "This branch has protection rules, so sente does not merge into it. Merge it on GitHub.",
     not_ready: "The tests or the review changed, so this is no longer ready to merge. Reload the page to see why.",
     not_merged: "GitHub did not merge it. Look at it on GitHub.",

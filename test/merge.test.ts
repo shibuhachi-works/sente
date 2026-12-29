@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { generateKeyPairSync } from "node:crypto";
-import worker from "../src/index.ts";
+import worker, { merge } from "../src/index.ts";
 import { signSession } from "../src/lib/crypto.ts";
 
 const SHA = "a".repeat(40);
@@ -31,7 +31,7 @@ function fakeD1() {
   };
 }
 
-async function setup({ canMerge = 1, shown = SHA, liveSha = SHA, liveState = "clean", repoSettings = {} as Record<string, boolean>, permissionNow = "write", protectedBranch = false, rules = [] as unknown[], branchStatus = 200, rulesStatus = 200, rulesMessage = "", baseAfter = "main", liveChecks = "success", liveReview = "clean", state = "open" } = {}) {
+async function setup({ canMerge = 1, shown = SHA, liveSha = SHA, liveState = "clean", repoSettings = {} as Record<string, boolean>, permissionNow = "write", protectedBranch = false, rules = [] as unknown[], branchStatus = 200, rulesStatus = 200, rulesMessage = "", baseAfter = "main", liveChecks = "success", liveReview = "clean", state = "open", reads = [] as { mergeable_state?: string; head?: { sha: string } }[] } = {}) {
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const { db, DB } = fakeD1();
   db.exec("INSERT INTO users (id, login) VALUES (1, 'me')");
@@ -46,7 +46,7 @@ async function setup({ canMerge = 1, shown = SHA, liveSha = SHA, liveState = "cl
     const u = new URL(String(input));
     calls.push(`${init?.method || "GET"} ${u.pathname}`);
     if (u.pathname.endsWith("/access_tokens")) return Response.json({ token: "t" });
-    if (u.pathname === "/repos/me/big/pulls/7") { pullReads++; return Response.json({ state, head: { sha: liveSha }, base: { ref: pullReads > 1 ? baseAfter : "main" }, mergeable_state: liveState }); }
+    if (u.pathname === "/repos/me/big/pulls/7") { pullReads++; return Response.json({ state, head: { sha: liveSha }, base: { ref: pullReads > 1 ? baseAfter : "main" }, mergeable_state: liveState, ...reads[Math.min(pullReads, reads.length) - 1] }); }
     if (u.pathname === "/repos/me/big/branches/main") return branchStatus === 200 ? Response.json({ protected: protectedBranch }) : new Response("no", { status: branchStatus });
     if (u.pathname === "/repos/me/big/rules/branches/main") return rulesStatus === 200 ? Response.json(rules) : Response.json({ message: rulesMessage }, { status: rulesStatus });
     if (u.pathname === `/repos/me/big/commits/${liveSha}/check-runs`) return Response.json({ total_count: 1, check_runs: [{ status: "completed", conclusion: liveChecks }] });
@@ -68,7 +68,10 @@ async function setup({ canMerge = 1, shown = SHA, liveSha = SHA, liveState = "cl
   const press = (body: unknown, headers: Record<string, string> = { "x-sente": "1" }) => worker.fetch(new Request("https://sente.test/api/merge", {
     method: "POST", headers: { cookie, "content-type": "application/json", ...headers }, body: JSON.stringify(body),
   }), env, { waitUntil() {} } as never);
-  return { db, env, calls, bodies, press, merged: () => calls.includes("PUT /repos/me/big/pulls/7/merge") };
+  // The same press with no waiting between the asks.
+  const pressNow = () => merge(new Request("https://sente.test/api/merge", { method: "POST", headers: { "x-sente": "1" }, body: JSON.stringify({ key, sha: SHA }) }), env, { uid: 1, login: "me", exp: Date.now() + 60_000 }, 0);
+  const asked = () => calls.filter((c) => c === "GET /repos/me/big/pulls/7").length;
+  return { db, env, calls, bodies, press, pressNow, asked, merged: () => calls.includes("PUT /repos/me/big/pulls/7/merge") };
 }
 
 const key = "github:me/big#7";
@@ -178,5 +181,44 @@ test("a private repo on a free plan, where GitHub has no rulesets, can still be 
 test("no merge when the PR's target branch was changed while sente was checking it", async () => {
   const t = await setup({ baseAfter: "release" });
   assert.equal((await t.press({ key, sha: SHA })).status, 409);
+  assert.equal(t.merged(), false);
+});
+
+test("a merge state GitHub is still working out is asked for again, and the PR merges once it is clean", async () => {
+  const t = await setup({ reads: [{ mergeable_state: "unknown" }, { mergeable_state: "unknown" }, { mergeable_state: "clean" }] });
+  assert.equal((await t.pressNow()).status, 200);
+  assert.ok(t.merged());
+  // The other checks still ran, and the PR was read once more right before the merge.
+  assert.ok(t.calls.includes("GET /repos/me/big/branches/main") && t.calls.includes(`GET /repos/me/big/commits/${SHA}/check-runs`));
+  assert.equal(t.asked(), 4);
+});
+
+test("no merge while GitHub keeps working it out, and the reason is not the one for a conflict", async () => {
+  const t = await setup({ liveState: "unknown" });
+  const r = await t.pressNow();
+  assert.deepEqual([r.status, r.headers.get("x-sente-error")], [409, "still_checking"]);
+  assert.equal(t.merged(), false);
+  assert.equal(t.asked(), 3);
+});
+
+test("no merge when the answer after asking again is a conflict", async () => {
+  const t = await setup({ reads: [{ mergeable_state: "unknown" }, { mergeable_state: "dirty" }] });
+  const r = await t.pressNow();
+  assert.deepEqual([r.status, r.headers.get("x-sente-error")], [409, "not_clean"]);
+  assert.equal(t.merged(), false);
+  assert.equal(t.asked(), 2);
+});
+
+test("no merge when the head commit changed while asking again", async () => {
+  const t = await setup({ reads: [{ mergeable_state: "unknown" }, { mergeable_state: "clean", head: { sha: "b".repeat(40) } }] });
+  const r = await t.pressNow();
+  assert.deepEqual([r.status, r.headers.get("x-sente-error")], [409, "changed"]);
+  assert.equal(t.merged(), false);
+});
+
+test("no merge when checks turned bad while GitHub was working out the merge state", async () => {
+  const t = await setup({ liveChecks: "failure", reads: [{ mergeable_state: "unknown" }, { mergeable_state: "clean" }] });
+  const r = await t.pressNow();
+  assert.deepEqual([r.status, r.headers.get("x-sente-error")], [409, "not_ready"]);
   assert.equal(t.merged(), false);
 });

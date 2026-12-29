@@ -38,6 +38,7 @@ export interface Env {
 
 const SOURCE_URL = "https://github.com/shibuhachi-works/sente";
 const DAY = 86_400_000;
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const budgetOf = (env: Env, used = 0) => new Budget(Math.max(0, (Number(env.SUBREQUEST_BUDGET) || 45) - used));
 // D1 has its own per-invocation limit (50 queries on Workers Free; a batch counts as one). Sync work stops at 40,
 // leaving room for the lease release and the request's own queries.
@@ -387,11 +388,14 @@ async function description(req: Request, env: Env, s: Session): Promise<Response
   }
 }
 
+/** How many more times a pressed Merge asks while GitHub is still working out whether the PR merges. */
+const MERGE_ASKS = 2;
+
 /** Merge one PR, only when a signed-in person presses its Merge button (never from the cron or anything else).
  *  Refused unless: the card is this user's open PR, their repo access is fresh, GitHub says right now that they
  *  can write there,
  *  and the PR's head is still the commit the page showed and GitHub says it merges cleanly right now. */
-async function merge(req: Request, env: Env, s: Session): Promise<Response> {
+export async function merge(req: Request, env: Env, s: Session, waitMs = 1500): Promise<Response> {
   if (req.headers.get("x-sente") !== "1") return refuse("bad_request", 403, "forbidden");
   const { key, sha } = (await req.json().catch(() => ({}))) as { key?: string; sha?: string };
   const m = KEY_RE.exec(key || "");
@@ -421,9 +425,17 @@ async function merge(req: Request, env: Env, s: Session): Promise<Response> {
     return gone();
   };
   // Look again on GitHub right before merging: the copy may be up to a few minutes old.
-  const pr = await getPull(token, r, n);
+  // Right after another merge into the same branch, GitHub may still be working out whether this one merges.
+  // Give it a moment and ask again; every check below then runs on the last answer.
+  const working = (p: { mergeable_state?: string }) => (p.mergeable_state || "unknown") === "unknown";
+  let pr = await getPull(token, r, n);
+  for (let i = 0; i < MERGE_ASKS && pr.state === "open" && pr.head.sha === sha && working(pr); i++) {
+    await sleep(waitMs);
+    pr = await getPull(token, r, n);
+  }
   if (pr.state !== "open") return dropGone();
   if (pr.head.sha !== sha) return refuse("changed", 409, "this pull request changed; reload the page");
+  if (working(pr)) return refuse("still_checking", 409, "GitHub is still working out whether this pull request can be merged; try again shortly");
   if (pr.mergeable_state !== "clean") return refuse("not_clean", 409, "GitHub says this pull request cannot be merged cleanly right now");
   // Branch protection and rulesets can name who may merge (admins too), and the App may be let through where
   // this person is not. sente can't read those lists for a person, so it merges nothing on a guarded branch.
@@ -530,9 +542,10 @@ export async function saveAccess(env: Env, uid: number, installations: Access[])
   await env.DB.batch(stmts);
 }
 
-export async function syncUser(rawEnv: Env, uid: number, budget: Budget, dbBudget: Budget = dbBudgetOf(rawEnv), prMinutes = PR_STATE_MINUTES): Promise<{ synced: number; done: boolean }> {
+export async function syncUser(rawEnv: Env, uid: number, budget: Budget, dbBudget: Budget = dbBudgetOf(rawEnv), prMinutes = PR_STATE_MINUTES, waitMs = 2000): Promise<{ synced: number; done: boolean }> {
   const env = { ...rawEnv, DB: meteredDB(rawEnv.DB, dbBudget) };
   let synced = 0;
+  const unsettled: Unsettled[] = [];
   try {
     // Moves this user to the back of the cron's queue, even when there are no repos.
     await env.DB.prepare("UPDATE users SET sync_tried_at = datetime('now') WHERE id = ?").bind(uid).run();
@@ -545,7 +558,7 @@ export async function syncUser(rawEnv: Env, uid: number, budget: Budget, dbBudge
       const token = await installationToken(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY, inst, budget);
       await dropLeftRepos(env, uid, inst, await installationRepos(token, budget));
       // PR states get up to half of what is left, so they move forward even when cards take the rest.
-      await refreshPrStates(env, uid, token, inst, budget, Math.floor(budget.left / 2), prMinutes);
+      unsettled.push(...await refreshPrStates(env, uid, token, inst, budget, Math.floor(budget.left / 2), prMinutes));
       const order = await env.DB.prepare(
         "SELECT owner, name, scan_started_at, next_page FROM repos WHERE user_id = ? AND host = ? AND installation_id = ? ORDER BY scan_started_at IS NULL, synced_at IS NOT NULL, synced_at",
       ).bind(uid, GITHUB, inst).all<Repo & { scan_started_at: string | null; next_page: number | null }>();
@@ -560,6 +573,8 @@ export async function syncUser(rawEnv: Env, uid: number, budget: Budget, dbBudge
         }
       }
     }
+    // Last, so GitHub has had the whole run to work these out. A run that used up its budget never gets here.
+    if (unsettled.length && budget.left > 0 && dbBudget.left > 0) await askAgain(env, uid, unsettled, budget, waitMs);
     return { synced, done: true };
   } catch (e) {
     if (e instanceof BudgetExhausted) return { synced, done: false };
@@ -686,10 +701,12 @@ const PR_STATE_MINUTES = 10;
 const PR_STATE_COST = 5; // requests per PR: the PR, check runs, commit statuses, reviews, the bot's comments
 
 /** Read the state of open PRs whose copy is missing or older than `minutes`, oldest first, using at most
- *  `max` requests. States are written once at the end; a run cut short still saves what it read. */
-async function refreshPrStates(env: Env, uid: number, token: string, inst: number, budget: Budget, max: number, minutes: number): Promise<void> {
+ *  `max` requests. States are written once at the end; a run cut short still saves what it read.
+ *  Returns the PRs whose merge state GitHub had not worked out yet, for the end of the run. */
+async function refreshPrStates(env: Env, uid: number, token: string, inst: number, budget: Budget, max: number, minutes: number): Promise<Unsettled[]> {
   const n = Math.floor(Math.min(max, budget.left) / PR_STATE_COST);
-  if (n <= 0) return;
+  const unsettled: Unsettled[] = [];
+  if (n <= 0) return unsettled;
   const due = await env.DB.prepare(
     "SELECT c.owner, c.repo, c.number FROM cards c " +
     "JOIN repos r ON r.user_id = c.user_id AND r.host = c.host AND r.owner = c.owner AND r.name = c.repo " +
@@ -710,11 +727,36 @@ async function refreshPrStates(env: Env, uid: number, token: string, inst: numbe
         // out of the ready group, and it is tried again after PR_STATE_MINUTES like any other.
         st = { head_sha: "", merge_state: "unreadable", checks: "none", review: "none", review_comments: 0, additions: 0, deletions: 0, changed_files: 0, reviewers: [] };
       }
+      if (st.merge_state === "unknown") unsettled.push({ token, repo: { owner: c.owner, name: c.repo }, number: c.number, sha: st.head_sha });
       stmts.push(env.DB.prepare(PR_STATUS_UPSERT).bind(uid, GITHUB, c.owner, c.repo, c.number, st.head_sha, st.merge_state, st.checks, st.review, st.review_comments, st.additions, st.deletions, st.changed_files, JSON.stringify(st.reviewers)));
     }
   } finally {
     if (stmts.length) await env.DB.batch(stmts);
   }
+  return unsettled;
+}
+
+/** A PR read while GitHub was still working out whether it merges. */
+type Unsettled = { token: string; repo: Repo; number: number; sha: string };
+
+/** Ask once more, after a short wait, about PRs whose merge state was still unknown. One request each, for as long
+ *  as the budget lasts; the rest keep the state already saved and are read again by a later sync. */
+async function askAgain(env: Env, uid: number, prs: Unsettled[], budget: Budget, waitMs: number): Promise<void> {
+  await sleep(waitMs);
+  const stmts: D1PreparedStatement[] = [];
+  for (const p of prs) {
+    if (budget.left <= 0) break;
+    try {
+      const pr = await getPull(p.token, p.repo, p.number, budget);
+      const state = pr.mergeable_state || "unknown";
+      if (pr.head.sha !== p.sha || state === "unknown") continue;
+      // Only over the row this run saved: a webhook may have written a newer one meanwhile.
+      stmts.push(env.DB.prepare(
+        "UPDATE pr_status SET merge_state = ? WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ? AND head_sha = ? AND merge_state = 'unknown'",
+      ).bind(state, uid, GITHUB, p.repo.owner, p.repo.name, p.number, p.sha));
+    } catch { /* one PR that cannot be read does not stop the others */ }
+  }
+  if (stmts.length) await env.DB.batch(stmts);
 }
 
 /** Bring the cards a webhook event is about up to date, for every allowed user who has that repo through that
@@ -765,7 +807,7 @@ export async function applyChange(env: Env, ch: Change, waitMs = 3000): Promise<
       st = await prState(token, ch.repo, n, budget);
       if (st.merge_state === "unknown") {
         // GitHub works out whether a PR merges only once asked. Ask again shortly, or it stays unknown until the next sync.
-        await new Promise((r) => setTimeout(r, waitMs));
+        await sleep(waitMs);
         const again = await getPull(token, ch.repo, n, budget);
         if (again.head.sha === st.head_sha) st.merge_state = again.mergeable_state || "unknown";
       }
