@@ -1,4 +1,4 @@
-// Japanese.
+// Japanese. Write 今 and 今日 in kanji, not いま or きょう.
 import type { Dict } from "../i18n.ts";
 
 export const ja: Dict = {
@@ -100,7 +100,7 @@ export const ja: Dict = {
   pageDo: "処理",
   pageAll: "全体",
   pageRepos: "リポ",
-  numbersNow: "いま",
+  numbersNow: "今",
   numbersWeek: "この1週間",
   clearedWeek: "sente で片付けた数",
   reposNote: "リポを選ぶと、そのリポのカードだけが出ます。隠しても、変わるのは自分の画面だけで、GitHub はそのままです。",
@@ -152,7 +152,7 @@ export const ja: Dict = {
     no_merge: "このリポでは、マージする権限がありません。",
     no_read: "このリポを読む権限を、GitHub で確かめられませんでした。",
     changed: "ページを開いたあとに、このプルリクが変わりました。ページを読み込み直して、もう一度確かめてください。",
-    not_clean: "いまはマージできないと GitHub が答えました。衝突や足りないチェックがないか、GitHub で確かめてください。",
+    not_clean: "今はマージできないと GitHub が答えました。衝突や足りないチェックがないか、GitHub で確かめてください。",
     still_checking: "GitHub がまだ計算中です。少し待ってもう一度押してください。",
     guarded: "このブランチには保護ルールがあるので、sente からはマージしません。GitHub でマージしてください。",
     not_ready: "テストかレビューの結果が変わり、マージできる状態ではなくなりました。ページを読み込み直すと理由が分かります。",
@@ -192,7 +192,7 @@ export const ja: Dict = {
     end: "つなぐのをやめる",
     backHome: "カードに戻る",
     askTitle: "アプリが、sente のカードを読む許可を求めています。",
-    nameNote: "アプリが自分で名乗っている名前です。いま AI からつないだところなら、許可してください。",
+    nameNote: "アプリが自分で名乗っている名前です。今 AI からつないだところなら、許可してください。",
     canRead: "開いている PR と Issue を読めます（題名・リンク・ラベル・レビューとテストの状態）。",
     cannotChange: "sente でも GitHub でも、マージ・クローズ・ラベル付けなど、変えることはできません。",
     backTo: (host) => `答えると ${host} に戻ります。`,
