@@ -69,6 +69,7 @@ dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weigh
 .conns{list-style:none;padding:0;margin:8px 0 0}.conns li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:10px 0;border-bottom:1px solid var(--line)}
 .conns li small{flex:1 1 200px}.conns button{min-height:40px;border-radius:12px;padding:0 14px;font-weight:800;border:2px solid var(--line);background:var(--card);color:var(--ink)}.land h1{font-size:40px;margin:0;font-weight:900;color:var(--link)}
 .cta{display:inline-flex;align-items:center;min-height:52px;margin-top:18px;padding:0 24px;border-radius:14px;background:var(--org);color:#fff;font-weight:900;text-decoration:none;font-size:17px}
+.start p{margin:6px 0 0}.start .cta{margin:14px 0 8px}
 .hmain{flex:1;min-width:0}.sync{margin-top:8px;min-height:40px;border:1px solid rgba(255,255,255,.45);border-radius:999px;background:transparent;color:#fff;padding:0 16px;font-weight:700;font-size:14px}
 .acct{position:relative;align-self:flex-start}.acct summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;padding:4px 10px 4px 4px;border-radius:999px;background:rgba(255,255,255,.12)}
 .acct summary::-webkit-details-marker{display:none}.acct summary:focus-visible{outline:2px solid var(--org);outline-offset:2px}
@@ -279,7 +280,19 @@ function cardItem(c: CardRow, t: Dict, u: Turn, now: number): string {
     `${link(c.host, c.url, c.title)}${why(sc, t)}<span class="acts">${closeButtons(c, t)}${bodyButton(t)}${askButton(c.kind === "decision" || c.kind === "human" ? c.kind : "issue", t)}${modeButtons(t)}${sortButtons(t)}</span>${BODY_BOX}</li>`;
 }
 
-export type HomeData = { login: string; uid: number; urgent?: string[]; now?: number; rev?: number | null; week?: number; hidden?: string[]; theme?: Theme; groups: Record<Group, PrRow[]>; cards: CardRow[] };
+/** Why there are no cards yet: the App is not installed, it is but shows this person no repo, or the first read is under way. */
+export type Start = "install" | "repos" | "loading";
+
+/** What to do next, in place of the cards, for someone who has none yet. */
+function startCard(t: Dict, start: Start, url: string | null): string {
+  const w = t.start, box = (title: string, rest: string) => `<section class="sec start"><h2>${esc(title)}</h2>${rest}</section>`;
+  if (start === "loading") return box(w.loadingTitle, `<p>${esc(w.loadingNote)}</p>`);
+  const [title, note, go] = start === "install" ? [w.installTitle, w.installNote, w.installLink] : [w.reposTitle, w.reposNote, w.reposLink];
+  return box(title, `<p>${esc(note)}</p>${url ? `<a class="cta" href="${esc(url)}" ${EXT}>${esc(go)}</a>` : ""}` +
+    `<p>${esc(w.then)}</p><p class="links"><a href="/auth/login">${esc(t.signInAgainLink)}</a></p>`);
+}
+
+export type HomeData = { start?: Start | null; installUrl?: string | null; login: string; uid: number; urgent?: string[]; now?: number; rev?: number | null; week?: number; hidden?: string[]; theme?: Theme; groups: Record<Group, PrRow[]>; cards: CardRow[] };
 
 /** The signed-in page: ready PRs first and largest, then the PRs that need something, then the other cards. */
 export function homeBody(lang: Lang, all0: HomeData): string {
@@ -298,8 +311,12 @@ export function homeBody(lang: Lang, all0: HomeData): string {
   const urg = d.urgent ?? [], now = d.now ?? Date.now();
   const tu = (x: { labels: string; assignees?: string | null; reviewers?: string | null }) => turnOf(x, d.login, urg);
   const prCount = d.groups.ready.length + d.groups.fix.length + d.groups.waiting.length;
-  const head = `<header class="head"><div class="badge"><b id="readyn">${d.groups.ready.filter((r) => markFrom(r.labels) === "todo").length}</b><small>${esc(t.readyBadge)}</small></div>` +
-    `<div class="hmain"><h1>${esc(t.today)}</h1><p>${esc(t.summary(prCount, d.cards.length))}</p><button type="button" class="sync" id="sync">${esc(t.syncNow)}</button></div>${accountMenu(lang, d.login, d.uid, d.theme ?? "auto")}</header>`;
+  // Before the first read there is nothing to count, and without a repo there is nothing to update.
+  const badge = d.start ? "" : `<div class="badge"><b id="readyn">${d.groups.ready.filter((r) => markFrom(r.labels) === "todo").length}</b><small>${esc(t.readyBadge)}</small></div>`;
+  const summary = d.start ? "" : `<p>${esc(t.summary(prCount, d.cards.length))}</p>`;
+  const sync = d.start && d.start !== "loading" ? "" : `<button type="button" class="sync" id="sync">${esc(t.syncNow)}</button>`;
+  const head = `<header class="head">${badge}` +
+    `<div class="hmain"><h1>${esc(t.today)}</h1>${summary}${sync}</div>${accountMenu(lang, d.login, d.uid, d.theme ?? "auto")}</header>`;
   const more = `<button type="button" class="more" data-more hidden></button>`;
   const groups = (["ready", "fix", "waiting"] as Group[]).filter((g) => d.groups[g].length)
     .map((g) => `<section class="sec ${g}"><h2>${esc(titles[g])} <span class="n">${d.groups[g].length}</span></h2>` +
@@ -359,7 +376,7 @@ export function homeBody(lang: Lang, all0: HomeData): string {
   const repoPage = `<div class="page sec" id="pg-repos" hidden><h2>${esc(t.pageRepos)}</h2><p class="empty">${esc(t.reposNote)}</p><ul id="rpl"></ul>` +
     (hidden.length ? `<h2 class="hidr">${esc(t.hiddenRepos)} <span class="n">${hidden.length}</span></h2><p class="empty">${esc(t.hiddenNote)}</p><ul>` +
       hidden.map((r) => `<li><span class="rp"><b>${esc(r)}</b><small>${esc(t.nCards(off.get(r) ?? 0))}</small></span><button type="button" class="b-hide" data-show="${esc(r)}" aria-label="${esc(t.unhideName(r))}">${esc(t.unhide)}</button></li>`).join("") + `</ul>` : "") + `</div>`;
-  return news + head + urgent + pages + `<div class="page" id="pg-do">${filters}${prs}${cards}${up}</div>` + numbers + repoPage + dialog + `<div class="toast" id="toast" role="status" aria-live="polite"></div>` +
+  return news + head + urgent + pages + `<div class="page" id="pg-do">${d.start ? startCard(t, d.start, d.installUrl ?? null) : filters + prs + cards + up}</div>` + numbers + repoPage + dialog + `<div class="toast" id="toast" role="status" aria-live="polite"></div>` +
     `<script type="application/json" id="strings">${scriptStrings(t)}</script><script src="/app.js"></script>`;
 }
 
