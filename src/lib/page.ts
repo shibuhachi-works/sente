@@ -61,7 +61,7 @@ li:first-child{border-top:0}
 dialog{border:0;border-radius:22px;padding:22px;background:var(--card);color:var(--ink);max-width:min(420px,calc(100% - 32px));box-shadow:0 12px 40px rgba(0,0,0,.3)}
 dialog::backdrop{background:rgba(5,15,25,.55)}dialog p{margin:0 0 6px;font-weight:700}dialog small{color:var(--mut)}
 .dacts{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}.dacts button{min-height:48px;border-radius:14px;padding:0 18px;font-weight:900;border:2px solid var(--line);background:var(--card)}
-.dacts .b-merge{border-color:var(--org);background:var(--org);color:#fff}
+.dacts .b-merge{border-color:var(--org);background:var(--org);color:#fff}.dacts .b-del{border-color:var(--red);color:var(--red)}
 .land{text-align:center;padding:40px 20px}
 .ai .lead{font-weight:800}.ai .app{display:flex;flex-direction:column;gap:2px;margin:16px 0}.ai .app b{font-size:20px}.ai .app small,.conns small{color:var(--mut)}
 .ai .can{text-align:left;max-width:520px;margin:0 auto;padding-left:20px;line-height:1.7}.ai .dacts{justify-content:center}
@@ -160,6 +160,7 @@ function accountMenu(lang: Lang, login: string, uid: number, theme: Theme): stri
     `<p class="ml">${esc(t.language)}</p><div class="langs">${langs}</div>` +
     `<p class="ml">${esc(t.theme)}</p><div class="langs">${themes}</div>` +
     `<a href="/connections">${esc(t.ai.menu)}</a>` +
+    `<a href="/account/delete">${esc(t.del.menu)}</a>` +
     `<a class="out" href="/auth/logout">${esc(t.signOut)}</a></div></details>`;
 }
 
@@ -179,6 +180,22 @@ export function landing(lang: Lang): string {
   const t = DICT[lang];
   return `<div class="land"><h1>sente</h1><p>${esc(t.tagline)}</p><a class="cta" href="/auth/login">${esc(t.signIn)}</a>` +
     `<p class="links" style="justify-content:center">${langLinks(lang)}</p></div>`;
+}
+
+/** Asks before deleting: what goes, what stays, and the button that does it. */
+export function deletePage(lang: Lang, login: string, formKey: string): string {
+  const t = DICT[lang], d = t.del;
+  return `<div class="land ai"><h1>sente</h1><p class="lead">${esc(d.title)}</p><p class="app"><small>${esc(t.signedInAs)}</small><b>${esc(login)}</b></p>` +
+    `<p><b>${esc(d.goes)}</b></p><ul class="can"><li>${esc(d.cards)}</li><li>${esc(d.history)}</li><li>${esc(d.ais)}</li></ul><p>${esc(d.github)}</p><p>${esc(d.noUndo)}</p>` +
+    `<form method="post" action="/account/delete"><input type="hidden" name="form" value="${esc(formKey)}"><div class="dacts"><button type="submit" class="b-del">${esc(d.confirm)}</button></div></form>` +
+    `<p class="links" style="justify-content:center"><a href="/">${esc(t.backHome)}</a></p></div>`;
+}
+
+/** After the deletion: how to take the App off GitHub too, and what signing in again does. */
+export function deletedPage(lang: Lang): string {
+  const t = DICT[lang], d = t.del;
+  return `<div class="land"><h1>sente</h1><p><b>${esc(d.done)}</b></p><p>${esc(d.removeApp)}</p><a class="cta" href="https://github.com/settings/installations" ${EXT}>${esc(d.removeLink)}</a>` +
+    `<p>${esc(d.orgApp)}</p><p>${esc(d.again)}</p><p class="links" style="justify-content:center"><a href="/auth/login">${esc(t.signIn)}</a></p></div>`;
 }
 
 export function signInAgain(lang: Lang): string {

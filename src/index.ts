@@ -12,8 +12,9 @@ import { LABELS, labelChanges, markOf, MODE_LABELS, type Mark } from "./lib/labe
 import { groupOf, groupRows, type Mode, modeOf, type PrRow } from "./lib/prlist.ts";
 import { type ErrorCode, isLang, pickLang, type Lang } from "./lib/i18n.ts";
 import { refuse } from "./lib/refuse.ts";
-import { APP_JS, type CardRow, errorPage, homeBody, landing, layout, previewNote, signInAgain, type Start, isTheme, type Theme } from "./lib/page.ts";
-import { aiRoute, sweepAi } from "./ai.ts";
+import { APP_JS, type CardRow, deletedPage, deletePage, errorPage, homeBody, landing, layout, previewNote, signInAgain, type Start, isTheme, type Theme } from "./lib/page.ts";
+import { formToken, sameString } from "./lib/oauth.ts";
+import { aiRoute, forgetAi, sweepAi } from "./ai.ts";
 import { SAMPLE_LOGIN, SAMPLE_UID, sampleAction, sampleBody, sampleFiles, seedSamples } from "./lib/preview.ts";
 
 export interface Env {
@@ -194,6 +195,10 @@ async function preview(req: Request, env: Env, path: string): Promise<Response> 
   if (at === "POST /api/refresh") return Response.json({ ok: true, done: true });
   if (at === "GET /auth/login") return new Response(null, { status: 302, headers: { location: "/" } });
   if (at === "GET /auth/logout") return html(langOf(req), previewNote(langOf(req)) + landing(langOf(req)), themeOf(req));
+  const lang = langOf(req);
+  if (at === "GET /account/delete") return html(lang, previewNote(lang) + deletePage(lang, SAMPLE_LOGIN, ""), themeOf(req));
+  if (at === "POST /account/delete") return new Response(null, { status: 303, headers: { location: "/account/deleted" } });
+  if (at === "GET /account/deleted") return html(lang, previewNote(lang) + deletedPage(lang), themeOf(req));
   if (at === "POST /api/mark" || at === "POST /api/mode" || at === "POST /api/close" || at === "POST /api/merge") return sampleAction(req);
   if (at === "POST /api/repo") return req.headers.get("x-sente") === "1" ? Response.json({ ok: true }) : refuse("bad_request", 403, "forbidden");
   if (at === "POST /api/files") {
@@ -301,7 +306,7 @@ async function refresh(req: Request, env: Env, s: Session): Promise<Response> {
   ).bind(s.uid).run();
   if (!r.meta.changes) return refuse("too_soon", 429, "updated less than a minute ago");
   try {
-    const { done } = await syncUser(env, s.uid, budgetOf(env), dbBudgetOf(env, 3), 1);
+    const { done } = await syncUser(env, s.uid, budgetOf(env), dbBudgetOf(env, 4), 1);
     return Response.json({ ok: true, done: done && !(await prsLeft(env, s.uid)) });
   } catch (e) {
     console.error("refresh", e instanceof Error ? e.message : "failed");
@@ -617,7 +622,8 @@ const CARD_ON_CONFLICT =
  *  and this runs for every open PR every few minutes. */
 const PR_STATUS_UPSERT =
   "INSERT INTO pr_status (user_id, host, owner, repo, number, head_sha, merge_state, checks, review, review_comments, additions, deletions, changed_files, reviewers, checked_at) " +
-  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now')) " +
+  // Nothing for someone who deleted their data while GitHub was being read; others in the same batch are still saved.
+  "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now') WHERE EXISTS (SELECT 1 FROM users WHERE id = ?1) " +
   "ON CONFLICT(user_id, host, owner, repo, number) DO UPDATE SET head_sha = excluded.head_sha, merge_state = excluded.merge_state, " +
   "checks = excluded.checks, review = excluded.review, review_comments = excluded.review_comments, additions = excluded.additions, " +
   "deletions = excluded.deletions, changed_files = excluded.changed_files, reviewers = excluded.reviewers, checked_at = excluded.checked_at";
@@ -800,7 +806,8 @@ export async function applyChange(env: Env, ch: Change, waitMs = 3000): Promise<
     const n = c.number, labels = JSON.stringify(c.labels), assignees = JSON.stringify(c.assignees);
     await env.DB.batch(uids.flatMap((uid) => ch.item!.open
       ? [
-        env.DB.prepare(`INSERT INTO cards (${CARD_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ${CARD_ON_CONFLICT}`)
+        // Nothing for someone who deleted their data just now; the others in this batch are still saved.
+        env.DB.prepare(`INSERT INTO cards (${CARD_COLS}) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ?1) ${CARD_ON_CONFLICT}`)
           .bind(uid, c.host, owner, name, n, c.is_pr ? 1 : 0, c.title, c.url, labels, c.kind, c.created_at, assignees),
         // A scan under way may have staged the card as it was; keep the change there too so the swap does not undo it.
         env.DB.prepare("UPDATE cards_stage SET title = ?, labels = ?, kind = ?, assignees = ? WHERE user_id = ? AND host = ? AND owner = ? AND repo = ? AND number = ?")
@@ -869,6 +876,37 @@ async function forgetCards(env: Env, uid: number): Promise<void> {
   ]);
 }
 
+/** Whether the person a session names is still here and has not deleted their data since it was signed. Signing in
+ *  again after a deletion makes a new row, so a session older than the row is from before it (5 seconds are left for
+ *  clocks that differ). A session without a signing time is only checked for the row. */
+async function stillHere(env: Env, s: Session): Promise<boolean> {
+  return !!(await env.DB.prepare("SELECT 1 AS n FROM users WHERE id = ? AND created_at <= datetime(?, 'unixepoch')")
+    .bind(s.uid, Math.ceil((s.iat ?? s.exp) / 1000) + 5).first());
+}
+
+/** Every table with a user_id. oauth_clients is not about a person, so it stays. */
+const USER_TABLES = ["cards", "cards_stage", "pr_status", "scores", "history", "extra_cards", "repos", "installations"];
+
+/** Delete everything sente keeps about one person, all or nothing. Nothing on GitHub is touched. The users row goes
+ *  too, and every other table refers to it, so a sync or webhook still running cannot save rows for them afterwards. */
+async function deleteUser(env: Env, uid: number): Promise<void> {
+  await env.DB.batch([
+    ...forgetAi(env.DB, uid),
+    ...USER_TABLES.map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE user_id = ?`).bind(uid)),
+    env.DB.prepare("DELETE FROM users WHERE id = ?").bind(uid),
+  ]);
+}
+
+/** The page that asks first (GET), and the deletion itself (POST), which needs that page's form token. */
+async function deleteAccount(req: Request, env: Env, s: Session | null): Promise<Response> {
+  if (!s) return errorHtml(req, "sign_in", 401, true);
+  const key = await formToken(env.SESSION_SECRET, s.uid, "delete");
+  if (req.method === "GET") return html(langOf(req), deletePage(langOf(req), s.login, key), themeOf(req));
+  if (!sameString(new URLSearchParams(await req.text()).get("form") ?? "", key)) return errorHtml(req, "expired", 400);
+  await deleteUser(env, s.uid);
+  return new Response(null, { status: 303, headers: { location: "/account/deleted", "set-cookie": setCookie("sente", "", 0) } });
+}
+
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
@@ -889,9 +927,9 @@ export default {
     if (req.method === "GET" && url.pathname === "/health") return Response.json({ ok: true });
     if (env.PREVIEW === "1") return preview(req, env, url.pathname);
 
-    // A session of someone no longer on ALLOWED_LOGINS counts as signed out.
+    // A session of someone no longer on ALLOWED_LOGINS, or from before they deleted their data, counts as signed out.
     const read = await readSession(env.SESSION_SECRET, cookie(req, "sente"));
-    const s = read && isAllowed(env.ALLOWED_LOGINS, read.login) ? read : null;
+    const s = read && isAllowed(env.ALLOWED_LOGINS, read.login) && (await stillHere(env, read)) ? read : null;
 
     if (req.method === "GET" && url.pathname === "/") return home(env, s, langOf(req), themeOf(req));
 
@@ -939,7 +977,7 @@ export default {
       // Sign-in finishes without waiting for GitHub. A first slice of the sync runs after the response,
       // within what is left of this invocation's budget (sign-in itself made u.requests requests); the cron does the rest.
       if (u.installations.length) ctx.waitUntil(syncUser(env, u.id, budgetOf(env, u.requests), dbBudgetOf(env, 4)).catch(() => undefined));
-      const v = await signSession(env.SESSION_SECRET, { uid: u.id, login: u.login, exp: Date.now() + ACCESS_DAYS * DAY });
+      const v = await signSession(env.SESSION_SECRET, { uid: u.id, login: u.login, exp: Date.now() + ACCESS_DAYS * DAY, iat: Date.now() });
       let next: string | null = null;
       try { next = decodeURIComponent(cookie(req, "sente_next") || ""); } catch { /* not ours */ }
       const h = new Headers({ location: nextOk(next) ? next : "/" });
@@ -948,6 +986,8 @@ export default {
       h.append("set-cookie", setCookie("sente_next", "", 0));
       return new Response(null, { status: 302, headers: h });
     }
+    if (url.pathname === "/account/delete" && (req.method === "GET" || req.method === "POST")) return deleteAccount(req, env, s);
+    if (req.method === "GET" && url.pathname === "/account/deleted") return html(langOf(req), deletedPage(langOf(req)), themeOf(req));
     if (req.method === "GET" && url.pathname === "/auth/logout") {
       return new Response(null, { status: 302, headers: { location: "/", "set-cookie": setCookie("sente", "", 0) } });
     }

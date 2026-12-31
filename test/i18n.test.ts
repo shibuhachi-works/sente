@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import worker from "../src/index.ts";
 import { DICT, type Dict, type ErrorCode, LANGS, pickLang } from "../src/lib/i18n.ts";
-import { errorPage, homeBody, landing, layout, signInAgain } from "../src/lib/page.ts";
+import { deletedPage, deletePage, errorPage, homeBody, landing, layout, signInAgain } from "../src/lib/page.ts";
 import { groupRows, type PrRow } from "../src/lib/prlist.ts";
 
 /** Every string of a dictionary with its path; functions are called with numbers. */
@@ -42,7 +42,7 @@ test("no words on a page are written outside the dictionaries", () => {
       groups: groupRows([pr(1), pr(2, { checks: "fail", merge_state: "dirty" }), pr(3, { checks: "pending", review: "pending" }), pr(4, { merge_state: "behind", review: "findings" }), pr(5, { merge_state: "blocked", checks: "none", review: "none" }), pr(6, { head_sha: null })]) });
     const empty = homeBody("ja", { login: "3", uid: 0, cards: [], groups: groupRows([]) });
     const starts = (["install", "repos", "loading"] as const).map((start) => homeBody("ja", { login: "3", uid: 0, cards: [], groups: groupRows([]), start, installUrl: "https://github.com/apps/0/installations/new" }));
-    for (const page of [home, empty, ...starts, landing("ja"), signInAgain("ja"), errorPage("ja", "expired"), layout("ja", "", "https://example.com")]) {
+    for (const page of [home, empty, ...starts, landing("ja"), signInAgain("ja"), deletePage("ja", "3", "0"), deletedPage("ja"), errorPage("ja", "expired"), layout("ja", "", "https://example.com")]) {
       const seen = page.replace(/<(script|style)\b[\s\S]*?<\/\1>/g, "");
       const attrs = [...seen.matchAll(/\s(?:aria-label|placeholder|title|alt)="([^"]*)"/g)].map((m) => m[1]);
       const left = [...seen.replace(/<title>sente<\/title>|<h1>sente<\/h1>|\(AGPL-3\.0\)/g, "").split(/<[^>]*>/), ...attrs].join("\n").replace(/⟦[^⟧]*⟧/g, "");

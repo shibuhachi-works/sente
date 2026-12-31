@@ -291,6 +291,13 @@ async function endConnection(req: Request, env: AiEnv, d: AiDeps): Promise<Respo
   return new Response(null, { status: 303, headers: { location: "/connections" } });
 }
 
+/** Statements that end every connection of one person and remove what is kept for them, for when they delete their data. */
+export const forgetAi = (db: D1Database, uid: number): D1PreparedStatement[] => [
+  db.prepare("DELETE FROM ai_spent_refresh WHERE grant_id IN (SELECT id FROM ai_grants WHERE user_id = ?)").bind(uid),
+  db.prepare("DELETE FROM ai_grants WHERE user_id = ?").bind(uid),
+  db.prepare("DELETE FROM oauth_codes WHERE user_id = ?").bind(uid),
+];
+
 /** Clears what has run out. Run now and then from the cron (one batch). */
 export async function sweepAi(db: D1Database): Promise<void> {
   await db.batch([
