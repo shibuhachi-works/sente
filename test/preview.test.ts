@@ -59,6 +59,9 @@ test("a preview's buttons answer but save nothing and never call GitHub", async 
   assert.equal((await call("POST", "/api/merge", { key: `github:sample/blog#${REFUSED}`, sha: "a".repeat(40) })).status, 409);
   assert.equal((await call("POST", "/api/mark", { key: "github:real/repo#1", mark: "hold" })).status, 404);
   assert.equal((await call("POST", "/api/mark", { key, mark: "hold" }, {})).status, 403);
+  assert.match(await (await call("GET", "/account/delete")).text(), /class="pvw"/);
+  assert.equal((await call("POST", "/account/delete")).headers.get("location"), "/account/deleted");
+  assert.equal((await call("GET", "/account/deleted")).status, 200);
   assert.equal(all(), before);
 });
 

@@ -28,7 +28,8 @@ export async function verifyWebhook(secret: string, body: string, header: string
   return crypto.subtle.verify("HMAC", await hmacKey(secret), sig, enc.encode(body));
 }
 
-export type Session = { uid: number; login: string; exp: number };
+/** iat: when it was signed, in milliseconds. Cookies signed before it was added have none. */
+export type Session = { uid: number; login: string; exp: number; iat?: number };
 
 /** A signed cookie value: base64url(JSON) + "." + hex(HMAC). Holds no GitHub token. */
 export async function signSession(secret: string, s: Session): Promise<string> {
